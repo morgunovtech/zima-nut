@@ -1,2 +1,8 @@
 settings.env
+upsd.pw
+backup/
+backup.tmp/
+ups.conf.good
 .DS_Store
+ups.conf.replaced
+uninstalled

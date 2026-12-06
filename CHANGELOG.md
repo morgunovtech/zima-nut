@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.2.0 — 2026-12-06
+
+- Dropped the Docker container: ZimaOS 1.8.0 already runs NUT 2.8.4 for this UPS (USB `0665:5161`, `nutdrv_qx`), and a container cannot claim the USB device the host's driver holds. `Dockerfile`, `entrypoint.sh`, `probe.sh`, `start.sh` and `host-poweroff.sh` are gone. Coming from 0.1.0: `docker rm -f zima-nut` before `install.sh`, so the old container does not hold the UPS.
+- `install.sh` plugs into ZimaOS's NUT: upsd user `zimanut`, `SHUTDOWNCMD` → `poweroff.sh`, `CMDSCRIPT` → `upssched-cmd.sh`, originals kept in `backup/`; `--check` and `--uninstall`.
+- Shutdown at `CHARGE_LOW` % on battery (default 30) or after `ONBATT_MAX_MIN` minutes on battery (default 20), instead of ZimaOS's fixed 5 minutes; LB still shuts down at once.
+- `poweroff.sh` sends `shutdown.return` before `poweroff`. ZimaOS's own `nutshutdown` hook never does: it runs after the `/etc` overlay holding the UPS config is unmounted.
+- Self-check: `zima-nut-check.timer` runs `install.sh --heal` 5 min after boot and daily, reinstalls what a ZimaOS update rewrote, and reports to healthchecks.io (`HC_PING_URL`), which also alerts when the reports stop.
+- `poweroff.sh` still sends `shutdown.return` when the UPS rejects the delays, with the driver's own delays.
+- The charge watcher retries a failed status read instead of stopping for the rest of the outage.
+- The self-check keeps the `/etc/ups.conf` that worked and puts it back if the UPS stops answering after the file changed.
+- `install.sh` adds settings missing from an older `settings.env`, backs up all originals or none, and writes `/etc/upsd.users` with owner-only permissions from the start.
+- `install.sh` makes sure upsmon hands `ONBATT` and `ONLINE` to upssched (`NOTIFYCMD`, `NOTIFYFLAG … EXEC`), and `--check` fails without them or without the `ONBATT` rule; `/etc/upssched.conf` is written whole, then moved into place.
+- `poweroff.sh` sends `shutdown.return` only when the UPS confirms `OB`, checked again right before the command; with no status at all it powers off without a UPS command.
+- `install.sh` reads `NOTIFYFLAG`/`NOTIFYCMD` by field, so a trailing comment or `IGNORE` no longer passes the check; it rewrites such a line with `EXEC` and the flags that were there.
+- The charge watcher retries when upsmon does not take the forced shutdown, waits for the lock instead of giving up, and the outage start is written atomically.
+- The time backstop counts from the start of the current outage, not from when the watcher started: mains coming back and going again between two polls starts the count anew.
+- `--uninstall` waits for a running self-check and stops it from installing again; a `/etc/ups.conf` the self-check replaced is kept in `ups.conf.replaced`.
+- Found on the hardware: when mains returns between `shutdown.return` and the cut, the DS-UPS2000 still cuts its outlets and keeps them off until its button is pressed (with `ups.delay.start` 180 and 0 alike). `poweroff.sh` now reboots instead when mains is already back, and `UPS_OFFDELAY` defaults to 60 s instead of 120, which shortens that window.
+- `ship.sh` copies into `/tmp/zima-nut` on the Zima, a folder private to the SSH user (the home folder `/DATA` is root's), and takes the host as an argument.
+- `install.sh` keeps its staging copy of `/etc/upsmon.conf` and `settings.env` (it holds `HC_PING_URL`) private; `--uninstall` stops a running charge watcher and fails if NUT does not restart; a restarted upsmon no longer moves the start of the outage the time backstop counts from.
+- README in English with a Russian twin, MIT license, CI with gitleaks and shellcheck, Dependabot for the Actions.
+- Tested on the hardware: the forced shutdown, the outlets cut `UPS_OFFDELAY` seconds later, the router and the Zima booting by themselves when mains returned; the update to ZimaOS 1.8.1 kept the setup, and the self-check repaired a broken `SHUTDOWNCMD`.
+
 ## 0.1.0 — 2026-12-06
 
 - NUT 2.8.1 in Docker for the Hikvision DS-UPS2000 (Richcomm bridge, USB `0925:1234`) on ZimaOS: `nutdrv_qx` with the `armac` subdriver, `upsd`, `upsmon`.

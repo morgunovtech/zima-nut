@@ -1,234 +1,165 @@
 # zima-nut
 
-NUT в Docker для ИБП **Hikvision DS-UPS2000** на **ZimaOS**. Контейнер корректно выключает ZimaBoard, когда пропадает сеть.
+Power-loss protection for a **ZimaBoard** on **ZimaOS** behind a UPS. On battery the board shuts down cleanly, then the UPS cuts its outlets. When mains returns, the UPS powers the outlets again and the board boots by itself, with no power button needed.
 
-Встроенная защита ZimaOS работает только с драйвером `usbhid-ups`. В DS-UPS2000 стоит USB-мост Richcomm `0925:1234`, ему нужен `nutdrv_qx` с сабдрайвером `armac` ([NUT #3132](https://github.com/networkupstools/nut/issues/3132)).
+**License:** [MIT](LICENSE) · **Русская версия:** [README.ru.md](README.ru.md)
 
-Что делает контейнер:
+zima-nut does not bring its own NUT. ZimaOS already runs NUT for a USB UPS; zima-nut adds three scripts to it in `/DATA/AppData/zima-nut`.
 
-- выключает Зиму после 5 минут на батарее или раньше, если батарея разрядилась (LB);
-- перед выключением даёт ИБП команду: снять питание с розеток через 2 минуты и подать снова, когда вернётся сеть. Так Зима загрузится сама.
+- **Tested with:** a **Hikvision DS-UPS2000** (USB `0665:5161`, Megatec protocol, `nutdrv_qx`) on ZimaOS 1.8.0 with NUT 2.8.4.
+- **Other UPS models:** should work if their driver supports `shutdown.return`. Not tested.
 
-Зима: `user@<zima-address>` (Tailscale). Папка на Зиме: `/DATA/AppData/zima-nut`.
+## How it works
 
-## Установка
+- **Short outage.** The UPS carries the load. Nothing shuts down.
+- **Long outage.** The Zima shuts down at `CHARGE_LOW` % battery (30 by default) or after `ONBATT_MAX_MIN` minutes on battery (20), whichever comes first. The time limit is the backstop for a wrong charge reading: the UPS guesses the charge from the battery voltage. It also shuts down at once if the UPS raises its own low-battery flag (LB).
+- **Right before power-off.** The Zima sends the UPS `shutdown.return`. `UPS_OFFDELAY` seconds later (60) the UPS cuts all its outlets, so the battery is not drained to zero.
+- **Mains came back just before that.** If mains is already back when the shutdown starts, the Zima reboots instead and sends the UPS nothing.
+- **Mains is back.** The UPS powers its outlets again and everything on them boots. It never powers them from the battery, so the Zima does not boot into a half-empty battery.
+- **Self-check.** A systemd timer runs 5 minutes after boot and once a day. It checks the setup, repairs it if a ZimaOS update has rewritten it, and reports to [healthchecks.io](https://healthchecks.io).
 
-Делай шаги по порядку. После каждого написано, что должно получиться. Если вышло иначе, остановись и сохрани вывод.
+**Tested on the hardware on 2026-12-06:**
 
-### 1. Браузер
+- the forced shutdown;
+- the outlets cut `UPS_OFFDELAY` seconds later;
+- the automatic boot when mains returned. The UPS counts `UPS_ONDELAY` from the moment it cut the outlets, so after a long outage they come back within seconds of mains;
+- a ZimaOS update from 1.8.0 to 1.8.1 kept the setup, and the self-check put back a `SHUTDOWNCMD` changed by hand.
 
-1. Открой https://<zima-address>/
-2. Settings → General → Power loss protection (UPS) → **Off**.
-3. Settings → Developer Mode (в некоторых версиях: Settings → General → Developer Mode) → SSH Access → **On**.
+**Known limit of this UPS.** If mains returns in the `UPS_OFFDELAY` seconds between the command and the cut, the DS-UPS2000 (firmware V3.65) still cuts its outlets and then keeps them off, even after another outage, until someone presses its power button. Tested twice, with `ups.delay.start` 180 and 0. That is why `UPS_OFFDELAY` is short: the Zima's shutdown takes about 15 s, so 60 s is a safe margin and a short window. If it ever happens, healthchecks.io alerts when the daily report does not come.
 
-### 2. Mac: забрать репозиторий и отправить файлы на Зиму
+**Not tested yet:**
 
-```sh
-gh repo clone morgunovtech/zima-nut ~/zima-nut
-cd ~/zima-nut
-./ship.sh
-```
+- a real discharge down to 30 %;
+- the reboot when mains is back by the time the shutdown starts.
 
-`ship.sh` упаковывает файлы и отправляет их через `scp`, поэтому спросит пароль от ZimaOS (при первом подключении сначала ответь `yes`).
+## Why ZimaOS alone is not enough
 
-Должно получиться: `copied to user@<zima-address>:~/zima-nut.tar.gz`.
+- **What ZimaOS does.** It sets up NUT for the UPS and shuts the board down after 5 minutes on battery.
+- **What it misses.** It never makes the UPS cycle its outlets. They stay powered, so after the outage the board stays off until someone replugs its power supply.
+- **The cause.**
+  - ZimaOS keeps its UPS config in an overlay on top of `/etc`.
+  - NUT's final `nutshutdown` hook runs after that overlay is unmounted.
+  - The hook sees the stock `/etc`, finds no `/etc/killpower` flag and skips the UPS.
 
-- `Connection refused` — на Зиме не включён SSH (шаг 1).
-- `Operation timed out` — на Mac или на Зиме выключен Tailscale.
+  The same bug with another UPS: [IceWhaleTech/ZimaOS#667](https://github.com/IceWhaleTech/ZimaOS/issues/667).
+- **The fix here.** zima-nut sends `shutdown.return` from upsmon's `SHUTDOWNCMD`, while upsd is still running.
+- **The web UI.** For this UPS its switch (Settings → General → Power loss protection) shows "No available options", although NUT drives the UPS fine. **Leave that switch alone:** confirming that dialog may rewrite the working config.
 
-Войди на Зиму:
+## What `install.sh` changes
 
-```sh
-ssh user@<zima-address>
-```
+| ZimaOS file | Change |
+|---|---|
+| `/etc/upsd.users` | Adds user `zimanut`, allowed to set the UPS delays and send `shutdown.return`. Its password is random, kept in `upsd.pw`, never in git. |
+| `/etc/upsmon.conf` | Points `SHUTDOWNCMD` to `poweroff.sh`: set the delays, send `shutdown.return`, then `poweroff`. Makes sure `NOTIFYCMD` is upssched and `NOTIFYFLAG ONBATT`/`ONLINE` include `EXEC`, so the charge watcher starts. |
+| `/etc/upssched.conf` | Points `CMDSCRIPT` to `upssched-cmd.sh`, which watches the charge on battery. ZimaOS's 5-minute timer is gone. |
+| `/etc/ups.conf` | Nothing. The config that works is kept in `ups.conf.good`; if the UPS stops answering after this file changed, the self-check puts the working one back and keeps the replaced one in `ups.conf.replaced`. |
+| `/etc/systemd/system/zima-nut-check.{service,timer}` | Adds the self-check: `install.sh --heal` 5 min after boot and daily. |
 
-### 3. Зима: распаковать и стать root
+The first run saves the original files to `/DATA/AppData/zima-nut/backup/`.
 
-```sh
-sudo mkdir -p /DATA/AppData/zima-nut
-sudo tar xzf ~/zima-nut.tar.gz -C /DATA/AppData/zima-nut
-sudo -i
-cd /DATA/AppData/zima-nut
-[ -f settings.env ] || cp settings.example.env settings.env
-ls
-```
+## Install
 
-`sudo` спросит тот же пароль от ZimaOS.
+> [!WARNING]
+> Before any test that pulls the UPS plug, unplug external disks. A power cut is what killed the owner's previous external HDD.
 
-Должно получиться: приглашение заканчивается на `#`, а `ls` показывает
-`Dockerfile  entrypoint.sh  host-poweroff.sh  probe.sh  settings.env  settings.example.env  start.sh  upssched-cmd.sh`.
-
-Все команды ниже выполняются в этой папке, от root.
-
-### 4. Видит ли Зима ИБП
-
-```sh
-for d in /sys/bus/usb/devices/*; do [ -f "$d/idVendor" ] && echo "$(cat "$d/idVendor"):$(cat "$d/idProduct") $(cat "$d/manufacturer" 2>/dev/null) / $(cat "$d/product" 2>/dev/null)"; done
-```
-
-Должна быть строка, начинающаяся на `0925:1234`, например `0925:1234 RICHCOMM / UPS USB Mon V2.0`.
-
-- Строки `0925:1234` нет: вставь кабель в другой USB-порт Зимы и повтори команду.
-- В строке `V1.4`: эта ревизия, скорее всего, работает через `richcomm-svc` (см. «Если ИБП не ответил»).
-
-### 5. Собрать образ (1–3 минуты)
-
-```sh
-docker build -t zima-nut:local .
-```
-
-Должно закончиться на `naming to docker.io/library/zima-nut:local` или `Successfully tagged zima-nut:local`.
-
-### 6. Проверить, отвечает ли ИБП (до 4 минут)
-
-```sh
-docker run --rm --privileged -v /dev/bus/usb:/dev/bus/usb --entrypoint probe.sh zima-nut:local
-```
-
-Должно получиться: строки `battery.charge`, `input.voltage`, `ups.status: OL`, а в конце `>> WORKS: UPS_SUBDRIVER=armac`.
-
-Если в конце `>> WORKS: UPS_SUBDRIVER=armac UPS_PROTOCOL=megatec`, выполни:
-
-```sh
-sed -i 's/^UPS_PROTOCOL=.*/UPS_PROTOCOL=megatec/' settings.env
-```
-
-Если в конце `!! no subdriver of this NUT build answered`, иди в раздел «Если ИБП не ответил».
-
-### 7. Пробный режим
-
-```sh
-./start.sh
-sleep 60
-docker exec zima-nut upsc hikvision@127.0.0.1
-```
-
-Должно получиться: среди строк есть `ups.status: OL` и `input.voltage: 2xx.x`. Строка `Init SSL without certificate database` безвредна.
-
-Если вместо этого ошибка, смотри `docker logs zima-nut | tail -40`.
-
-### 8. Пробная авария (Зима НЕ выключится)
-
-```sh
-sed -i 's/^ONBATT_SHUTDOWN_AFTER=.*/ONBATT_SHUTDOWN_AFTER=30/' settings.env
-./start.sh
-docker logs -f zima-nut
-```
-
-Выдерни вилку ИБП из розетки. В течение минуты в логе должны появиться по порядку:
-
-1. `mains lost, on battery; shutdown in 30s unless mains returns`
-2. `on battery for 30s: asking upsmon for a forced shutdown`
-3. `DRY_RUN=1: would send shutdown.return to hikvision …`
-4. `DRY_RUN=1: host poweroff command is reachable through nsenter`
-
-Верни вилку и нажми `Ctrl+C`. Пока вилка выдернута, цикл повторяется — так и должно быть.
-
-Если вместо строки 4 написано `NOT reachable`, дальше не иди: контейнер не может выключить эту ZimaOS.
-
-### 9. Умеет ли ИБП выключить и снова включить розетки
-
-Зима выключится по-настоящему. Сначала отключи внешние диски.
-
-```sh
-docker exec zima-nut sh -c 'upscmd -u local -p "$(cat /etc/nut/local.pw)" hikvision@127.0.0.1 shutdown.return'
-```
-
-Ответ должен быть `OK`. Сразу после него выполни:
-
-```sh
-poweroff
-```
-
-Что должно произойти:
-
-- примерно через 2 минуты после команды ИБП снимет питание с розеток;
-- примерно через 3 минуты после этого подаст его снова, и Зима загрузится сама.
-
-Проверь с Mac через 3 минуты после того, как питание вернулось:
-
-```sh
-ssh user@<zima-address>
-sudo -i
-docker ps
-```
-
-Должно получиться: `zima-nut … Up`.
-
-Если что-то пошло не так:
-
-- ИБП не снял питание с розеток: переподключи блок питания Зимы, войди на неё (`ssh user@<zima-address>`, затем `sudo -i`) и выполни
-  `sed -i 's/^UPS_RETURN=.*/UPS_RETURN=0/' /DATA/AppData/zima-nut/settings.env`.
-- Снял, но не подал за 5 минут: включи ИБП кнопкой и выполни ту же команду.
-- Подал, но Зима не загрузилась: в BIOS (клавиша `Del` при загрузке, нужны монитор и клавиатура) найди пункт восстановления после потери питания (Restore AC Power Loss / State After G3) и поставь **Power On**, не Last State. Названия пунктов на ZimaBoard не проверены.
-
-### 10. Боевой режим
-
-```sh
-cd /DATA/AppData/zima-nut
-sed -i 's/^ONBATT_SHUTDOWN_AFTER=.*/ONBATT_SHUTDOWN_AFTER=300/; s/^DRY_RUN=.*/DRY_RUN=0/' settings.env
-./start.sh
-sleep 60
-docker logs zima-nut | head -5
-docker exec zima-nut upsc hikvision@127.0.0.1 ups.status
-```
-
-Должно получиться: в начале лога **нет** строки `DRY_RUN=1`, статус `OL`.
-
-### 11. Финальная проверка (внешние диски отключены)
-
-1. Выдерни вилку ИБП.
-2. Через 5 минут Зима выключится, ещё примерно через 2 минуты ИБП снимет питание с розеток.
-3. Верни вилку: примерно через 3 минуты Зима загрузится.
-4. Проверь `docker ps` и подключи диски обратно.
-
-## Если ИБП не ответил на шаге 6
-
-1. Полный перебор сабдрайверов, до 20 минут:
+1. **Copy the files.** On the Mac:
 
    ```sh
-   docker run --rm --privileged -v /dev/bus/usb:/dev/bus/usb --entrypoint probe.sh zima-nut:local all
+   ./ship.sh user@zima-address
    ```
 
-   Если какой-то сработал (`>> WORKS: UPS_SUBDRIVER=…`), впиши его имя в `UPS_SUBDRIVER=` в `settings.env`.
+   It asks for the ZimaOS password and ends with `copied to user@zima-address:/tmp/zima-nut/zima-nut.tar.gz`.
 
-2. Если не сработал ни один, следующий кандидат — `richcomm-svc` (ревизия моста `V1.4`). Этот сабдрайвер есть только в `master` NUT ([PR #3565](https://github.com/networkupstools/nut/pull/3565)), в релизе он будет начиная с 2.8.6. Для него нужен образ с NUT, собранным из исходников; это следующая задача в этом репозитории.
+2. **Install.** On the Zima (`ssh user@zima-address`):
 
-## Обновление
+   ```sh
+   sudo -i
+   mkdir -p /DATA/AppData/zima-nut && cd /DATA/AppData/zima-nut
+   tar xzf /tmp/zima-nut/zima-nut.tar.gz && chown root:root ./* && ./install.sh
+   ```
 
-Новая версия из репозитория.
+   Every check line says `ok`. The last one says `note DRY_RUN=1: at 30% it only logs`.
 
-На Mac:
+3. **Dry run.** The charge watcher only logs here. Make sure `DRY_RUN=1` (a reinstall keeps the old `settings.env`) and set the threshold to 100 % so it fires at once:
+
+   ```sh
+   sed -i 's/^DRY_RUN=.*/DRY_RUN=1/' settings.env
+   sed -i 's/^CHARGE_LOW=.*/CHARGE_LOW=100/' settings.env
+   journalctl -f -t zima-nut
+   ```
+
+   - Pull the UPS plug. Within seconds the log says `DRY_RUN=1: battery at …% (limit 100%), would ask upsmon for a forced shutdown`.
+   - Put the plug back. The log says `mains is back`.
+
+   `DRY_RUN` stops only the charge watcher: if the UPS raises LB, upsmon still shuts the Zima down.
+
+4. **Full test.**
+
+   ```sh
+   sed -i 's/^DRY_RUN=.*/DRY_RUN=0/' settings.env
+   ```
+
+   - Pull the plug. The Zima shuts down at once.
+   - About 2 minutes later the UPS cuts its outlets.
+   - Put the plug back. The Zima boots by itself.
+
+5. **Production.** This step is required: without it, any power cut shuts the Zima down at once.
+
+   ```sh
+   cd /DATA/AppData/zima-nut
+   sed -i 's/^CHARGE_LOW=.*/CHARGE_LOW=30/' settings.env
+   ./install.sh --check
+   ```
+
+   Every line says `ok`. The last one says `DRY_RUN=0: shuts down at 30% or after 20 min on battery`.
+
+6. **Outside alert.**
+   - On [healthchecks.io](https://healthchecks.io), create a check with a period of 1 day and a grace time of 2 hours.
+   - Put its ping URL into `settings.env` as `HC_PING_URL=https://hc-ping.com/…`.
+   - Run:
+
+     ```sh
+     /DATA/AppData/zima-nut/install.sh --heal
+     ```
+
+   The check on healthchecks.io turns green. From now on it alerts in two cases:
+   - the self-check fails;
+   - the self-check stops reporting, because a ZimaOS update removed the timer or the Zima has been off for a long time.
+
+## Upkeep
 
 ```sh
-cd ~/zima-nut && git pull && ./ship.sh
-```
-
-На Зиме:
-
-```sh
-sudo tar xzf ~/zima-nut.tar.gz -C /DATA/AppData/zima-nut
 sudo -i
-cd /DATA/AppData/zima-nut
-docker build -t zima-nut:local .
-./start.sh
+/DATA/AppData/zima-nut/install.sh --check
 ```
 
-`settings.env` при обновлении не трогается: в архиве его нет.
+- With `HC_PING_URL` set, the timer runs this check daily and repairs what it can.
+- If you run it by hand and see `FAIL` lines, run `/DATA/AppData/zima-nut/install.sh` again. `settings.env` and the password stay as they are.
+- The log: `journalctl -t zima-nut`.
+- To put everything back as it was: `/DATA/AppData/zima-nut/install.sh --uninstall`.
 
-После каждого обновления ZimaOS повтори шаг 8. Временно поставь `DRY_RUN=1` и `ONBATT_SHUTDOWN_AFTER=30`, проверь, затем верни `0` и `300`.
+## Settings (`settings.env`)
 
-## Мониторинг
-
-`upsd` слушает порт 3493 на Зиме. PeaNUT из магазина ZimaOS или интеграция NUT в Home Assistant подключаются к нему так: адрес `<zima-address>`, порт `3493`, имя ИБП `hikvision`.
-
-Чтобы другая машина тоже выключалась от этого ИБП, задай `NUT_SECONDARY_PASSWORD` в `settings.env` и подключайся пользователем `monuser`.
-
-## Что проект создаёт снаружи
-
-| Что | Где | Как убрать |
+| Key | Default | Meaning |
 |---|---|---|
-| Docker-образ `zima-nut:local` | ZimaBoard | `docker rmi zima-nut:local` |
-| Контейнер `zima-nut` (`--privileged --pid host`, порт 3493, `restart unless-stopped`) | ZimaBoard | `docker rm -f zima-nut` |
-| Файлы и `settings.env` | ZimaBoard, `/DATA/AppData/zima-nut` | `rm -rf /DATA/AppData/zima-nut` |
-| Встроенная защита ZimaOS выключена | Settings → General → Power loss protection | включить обратно, если ИБП сменится на HID-совместимый |
+| `CHARGE_LOW` | 30 | Battery % at which the Zima shuts down. The UPS estimates the charge from battery voltage, which is rough under load. |
+| `ONBATT_MAX_MIN` | 20 | Minutes on battery after which the Zima shuts down whatever the charge. 0 turns it off. |
+| `UPS_OFFDELAY` | 60 | Seconds from the command to the outlets going off. Must cover the Zima's shutdown (about 15 s); keep it short, see the known limit above. Megatec limits: 12..600, whole minutes above 60. |
+| `UPS_ONDELAY` | 180 | Seconds from the cut to the outlets going on, once mains is back; whole minutes. |
+| `DRY_RUN` | 1 | 1: at the threshold, only log. 0: shut down. |
+| `HC_PING_URL` | empty | healthchecks.io ping URL for the self-check. Empty means no outside alert. |
+
+## Security
+
+- upsd in ZimaOS listens on all addresses.
+- ZimaOS's `monuser` has the same default password on every install.
+
+So anyone who can reach port 3493 can make the Zima shut down. On a home network of your own devices that is a small risk, and zima-nut does not change it.
+
+## What this creates outside the repo
+
+| What | Where | How to remove |
+|---|---|---|
+| Scripts, `settings.env`, `upsd.pw`, `ups.conf.good`, `backup/` (and `ups.conf.replaced` if the self-check ever replaced `/etc/ups.conf`) | The Zima, `/DATA/AppData/zima-nut` | First `install.sh --uninstall`, then `rm -rf /DATA/AppData/zima-nut`. |
+| User `zimanut`, `SHUTDOWNCMD`, `CMDSCRIPT`, the self-check timer | The Zima, `/etc` | `install.sh --uninstall` |
+| The self-check | The owner's healthchecks.io account | Delete the check there. |
