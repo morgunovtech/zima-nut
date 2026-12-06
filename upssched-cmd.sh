@@ -38,7 +38,8 @@ watch_charge() {
     if ! st="$(upsc "$UPS" ups.status 2>/dev/null)" || [ -z "$st" ]; then sleep 20; continue; fi
     case " $st " in
       *" OB "*) ;;
-      *) log "not on battery any more: charge watch stopped"; exit 0 ;;
+      # ONLINE removes it too, but a restarted upsmon that finds mains back sends no ONLINE.
+      *) rm -f "$OUTAGE"; log "not on battery any more: charge watch stopped"; exit 0 ;;
     esac
     charge="$(upsc "$UPS" battery.charge 2>/dev/null)"
     charge="${charge%%.*}"
@@ -58,7 +59,13 @@ watch_charge() {
 
 case "${1:-}" in
   onbatt)
-    date +%s >"$OUTAGE.tmp" && mv -f "$OUTAGE.tmp" "$OUTAGE" # never seen half-written
+    # A restarted upsmon (a reinstall, a repair) sends ONBATT again in the same outage: while a
+    # watcher still holds the lock, the outage it watches goes on and keeps its start.
+    if [ -s "$OUTAGE" ] && ! flock -n /run/zima-nut-watch.lock true; then
+      :
+    else
+      date +%s >"$OUTAGE.tmp" && mv -f "$OUTAGE.tmp" "$OUTAGE" # never seen half-written
+    fi
     log "mains lost, on battery: shutdown at ${CHARGE_LOW}% charge or after ${ONBATT_MAX_MIN} min unless mains returns"
     setsid "$0" watch </dev/null >/dev/null 2>&1 &
     ;;

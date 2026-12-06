@@ -41,7 +41,7 @@ The install, the tests and the upkeep are `README.md` (English, the public one) 
 - **The UPS keeps its outlets off if mains returns too early.** If mains comes back between `shutdown.return` and the cut, the DS-UPS2000 still cuts the outlets and keeps them off, even after another outage, until its button is pressed. Tested twice on 2026-12-06, with `ups.delay.start` 180 (`S02R0003`) and 0 (`S02`). Hence the reboot in `poweroff.sh` when the status is OL, and `UPS_OFFDELAY` 60: the Zima's shutdown takes ~10–15 s by the journal.
 - **`ups.delay.start` counts from the cut**, not from mains returning: after a long outage the outlets come back seconds after mains.
 - **Megatec delays.** `offdelay` is 12..600 s and whole minutes above 60; `ondelay` is whole minutes. `poweroff.sh` sets both at runtime with `upsrw`.
-- **ZimaOS filesystem.** Buildroot, read-only root, no package manager. Persistent data lives under `/DATA`. `/DATA` is the ZimaOS user's home and is owned by root, so `scp` to `~` fails; `ship.sh` copies to `/tmp`.
+- **ZimaOS filesystem.** Buildroot, read-only root, no package manager. Persistent data lives under `/DATA`. `/DATA` is the ZimaOS user's home and is owned by root, so `scp` to `~` fails; `ship.sh` copies into `/tmp/zima-nut`, a folder private to the SSH user.
 
 ## Driving the Zima from this Mac
 
@@ -81,9 +81,9 @@ The install, the tests and the upkeep are `README.md` (English, the public one) 
   LB still makes upsmon shut down earlier.
 - `poweroff.sh`, the SHUTDOWNCMD:
   - sets `ups.delay.shutdown` and `ups.delay.start` and reads them back;
-  - sends `shutdown.return`, then `exec poweroff` whatever happened;
+  - only on a confirmed `OB` (read at the start and again right before) sends `shutdown.return`, then `exec poweroff` whatever happened; on `OL` reboots with no UPS command, and with the status unreadable powers off with no UPS command;
   - `--check` only sets and reads the delays.
-- `ship.sh`, on the Mac: `./ship.sh <user>@<zima-address>` packs the four files and copies the archive to `/tmp/zima-nut.tar.gz` on the Zima. The host is an argument so that the public repo carries no default.
+- `ship.sh`, on the Mac: `./ship.sh <user>@<zima-address>` packs the four files and copies the archive to `/tmp/zima-nut/zima-nut.tar.gz` on the Zima. The host is an argument so that the public repo carries no default.
 - Everything logs with tag `zima-nut`: `journalctl -t zima-nut`.
 
 ## Traps

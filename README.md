@@ -67,14 +67,14 @@ The first run saves the original files to `/DATA/AppData/zima-nut/backup/`.
    ./ship.sh user@zima-address
    ```
 
-   It asks for the ZimaOS password and ends with `copied to user@zima-address:/tmp/zima-nut.tar.gz`.
+   It asks for the ZimaOS password and ends with `copied to user@zima-address:/tmp/zima-nut/zima-nut.tar.gz`.
 
 2. **Install.** On the Zima (`ssh user@zima-address`):
 
    ```sh
    sudo -i
    mkdir -p /DATA/AppData/zima-nut && cd /DATA/AppData/zima-nut
-   tar xzf /tmp/zima-nut.tar.gz && chown root:root ./*
+   tar xzf /tmp/zima-nut/zima-nut.tar.gz && chown root:root ./*
    ./install.sh
    ```
 

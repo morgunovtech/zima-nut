@@ -2,7 +2,7 @@
 
 ## 0.2.0 — 2026-12-06
 
-- Dropped the Docker container: ZimaOS 1.8.0 already runs NUT 2.8.4 for this UPS (USB `0665:5161`, `nutdrv_qx`), and a container cannot claim the USB device the host's driver holds. `Dockerfile`, `entrypoint.sh`, `probe.sh`, `start.sh` and `host-poweroff.sh` are gone.
+- Dropped the Docker container: ZimaOS 1.8.0 already runs NUT 2.8.4 for this UPS (USB `0665:5161`, `nutdrv_qx`), and a container cannot claim the USB device the host's driver holds. `Dockerfile`, `entrypoint.sh`, `probe.sh`, `start.sh` and `host-poweroff.sh` are gone. Coming from 0.1.0: `docker rm -f zima-nut` before `install.sh`, so the old container does not hold the UPS.
 - `install.sh` plugs into ZimaOS's NUT: upsd user `zimanut`, `SHUTDOWNCMD` → `poweroff.sh`, `CMDSCRIPT` → `upssched-cmd.sh`, originals kept in `backup/`; `--check` and `--uninstall`.
 - Shutdown at `CHARGE_LOW` % on battery (default 30) or after `ONBATT_MAX_MIN` minutes on battery (default 20), instead of ZimaOS's fixed 5 minutes; LB still shuts down at once.
 - `poweroff.sh` sends `shutdown.return` before `poweroff`. ZimaOS's own `nutshutdown` hook never does: it runs after the `/etc` overlay holding the UPS config is unmounted.
@@ -18,7 +18,8 @@
 - The time backstop counts from the start of the current outage, not from when the watcher started: mains coming back and going again between two polls starts the count anew.
 - `--uninstall` waits for a running self-check and stops it from installing again; a `/etc/ups.conf` the self-check replaced is kept in `ups.conf.replaced`.
 - Found on the hardware: when mains returns between `shutdown.return` and the cut, the DS-UPS2000 still cuts its outlets and keeps them off until its button is pressed (with `ups.delay.start` 180 and 0 alike). `poweroff.sh` now reboots instead when mains is already back, and `UPS_OFFDELAY` defaults to 60 s instead of 120, which shortens that window.
-- `ship.sh` copies to `/tmp` on the Zima (the home folder `/DATA` is root's) and takes the host as an argument.
+- `ship.sh` copies into `/tmp/zima-nut` on the Zima, a folder private to the SSH user (the home folder `/DATA` is root's), and takes the host as an argument.
+- `install.sh` keeps its staging copy of `/etc/upsmon.conf` private; a restarted upsmon no longer moves the start of the outage the time backstop counts from.
 - README in English with a Russian twin, MIT license, CI with gitleaks and shellcheck, Dependabot for the Actions.
 - Tested on the hardware: the forced shutdown, the outlets cut ~2 min later, the router and the Zima booting by themselves when mains returned.
 

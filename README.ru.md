@@ -67,14 +67,14 @@
    ./ship.sh user@адрес-зимы
    ```
 
-   Спросит пароль ZimaOS и закончит строкой `copied to user@адрес-зимы:/tmp/zima-nut.tar.gz`.
+   Спросит пароль ZimaOS и закончит строкой `copied to user@адрес-зимы:/tmp/zima-nut/zima-nut.tar.gz`.
 
 2. **Установить.** На Зиме (`ssh user@адрес-зимы`):
 
    ```sh
    sudo -i
    mkdir -p /DATA/AppData/zima-nut && cd /DATA/AppData/zima-nut
-   tar xzf /tmp/zima-nut.tar.gz && chown root:root ./*
+   tar xzf /tmp/zima-nut/zima-nut.tar.gz && chown root:root ./*
    ./install.sh
    ```
 

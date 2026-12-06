@@ -128,8 +128,9 @@ do_install() {
   # upsmon must hand ONBATT and ONLINE to upssched, or the charge watcher never starts.
   case "$(notifycmd)" in
     *upssched*) ;;
-    *) { awk '$1 != "NOTIFYCMD"' /etc/upsmon.conf
-         echo "NOTIFYCMD $(command -v upssched || echo /usr/sbin/upssched)"; } >/etc/upsmon.conf.new &&
+    # The copy holds upsmon's password: umask 077 keeps it private until it is gone.
+    *) (umask 077; { awk '$1 != "NOTIFYCMD"' /etc/upsmon.conf
+         echo "NOTIFYCMD $(command -v upssched || echo /usr/sbin/upssched)"; } >/etc/upsmon.conf.new) &&
          cat /etc/upsmon.conf.new >/etc/upsmon.conf && rm -f /etc/upsmon.conf.new ;;
   esac
   for ev in ONBATT ONLINE; do
@@ -142,8 +143,8 @@ do_install() {
       *+EXEC+*) continue ;;
     esac
     # cat > keeps the file's owner and mode.
-    { awk -v ev="$ev" '!($1 == "NOTIFYFLAG" && $2 == ev)' /etc/upsmon.conf
-      printf 'NOTIFYFLAG %s\t%s\n' "$ev" "$flags"; } >/etc/upsmon.conf.new &&
+    (umask 077; { awk -v ev="$ev" '!($1 == "NOTIFYFLAG" && $2 == ev)' /etc/upsmon.conf
+      printf 'NOTIFYFLAG %s\t%s\n' "$ev" "$flags"; } >/etc/upsmon.conf.new) &&
       cat /etc/upsmon.conf.new >/etc/upsmon.conf && rm -f /etc/upsmon.conf.new
   done
 
