@@ -16,7 +16,7 @@ The install, the tests and the upkeep are `README.md` (English, the public one) 
 
 - Installed on the Zima in `/DATA/AppData/zima-nut`, `DRY_RUN=0`, `CHARGE_LOW=30`, `UPS_OFFDELAY=60`. `./install.sh --check` is all ok.
 - The self-check timer reports to a healthchecks.io check of the owner's (`HC_PING_URL` in `settings.env` on the Zima only).
-- The Zima: `user@<zima-address>` (Tailscale address, user `user`). Root: `sudo -i`, same password.
+- The Zima's address and user: `~/ClaudeContext/zima-nut.md` (outside git: the repo is public). Root: `sudo -i`, same password.
 - Verified on the hardware:
   - the FSD, the `shutdown.return` and the outlets going off about 2 min later;
   - the router and the Zima booting by themselves when mains came back.
@@ -41,7 +41,7 @@ The install, the tests and the upkeep are `README.md` (English, the public one) 
 - **The UPS keeps its outlets off if mains returns too early.** If mains comes back between `shutdown.return` and the cut, the DS-UPS2000 still cuts the outlets and keeps them off, even after another outage, until its button is pressed. Tested twice on 2026-12-06, with `ups.delay.start` 180 (`S02R0003`) and 0 (`S02`). Hence the reboot in `poweroff.sh` when the status is OL, and `UPS_OFFDELAY` 60: the Zima's shutdown takes ~10–15 s by the journal.
 - **`ups.delay.start` counts from the cut**, not from mains returning: after a long outage the outlets come back seconds after mains.
 - **Megatec delays.** `offdelay` is 12..600 s and whole minutes above 60; `ondelay` is whole minutes. `poweroff.sh` sets both at runtime with `upsrw`.
-- **ZimaOS filesystem.** Buildroot, read-only root, no package manager. Persistent data lives under `/DATA`. `/DATA` is `user`'s home and is owned by root, so `scp` to `~` fails; `ship.sh` copies to `/tmp`.
+- **ZimaOS filesystem.** Buildroot, read-only root, no package manager. Persistent data lives under `/DATA`. `/DATA` is the ZimaOS user's home and is owned by root, so `scp` to `~` fails; `ship.sh` copies to `/tmp`.
 
 ## Driving the Zima from this Mac
 
@@ -50,12 +50,13 @@ The install, the tests and the upkeep are `README.md` (English, the public one) 
 - **Use tmux.** The Bash tool has no TTY, so password SSH and `sudo` cannot run directly.
   1. Ask the owner to open a separate Terminal window and run:
      - `tmux new -s zima`
-     - `ssh user@<zima-address>` (password)
+     - `ssh <user>@<zima-address>` (password; both in `~/ClaudeContext/zima-nut.md`)
      - `sudo -i` (password)
      - `cd /DATA/AppData/zima-nut`
-  2. Send short commands with `tmux send-keys -t zima '<command>' Enter`.
-  3. Send longer ones, or ones with quotes, from a scratchpad file: `tmux load-buffer FILE && tmux paste-buffer -t zima`. Files go over the same way, as a base64 heredoc.
-  4. Read the result with `tmux capture-pane -t zima -p -S -200`. The pane may lag a few seconds.
+  2. Before sending `sudo -i` or any command, read the pane and check the prompt is the Zima's: a failed SSH login drops back to the Mac's shell.
+  3. Send short commands with `tmux send-keys -t zima '<command>' Enter`.
+  4. Send longer ones, or ones with quotes, from a scratchpad file: `tmux load-buffer FILE && tmux paste-buffer -t zima`. Files go over the same way, as a base64 heredoc.
+  5. Read the result with `tmux capture-pane -t zima -p -S -200`. The pane may lag a few seconds.
 - **Physical actions belong to the owner:** the UPS plug, external disks, watching the router. Before any test that cuts the UPS outlets, the external disks must be unplugged: mains loss killed the owner's old HDD.
 
 ## Layout
@@ -82,7 +83,7 @@ The install, the tests and the upkeep are `README.md` (English, the public one) 
   - sets `ups.delay.shutdown` and `ups.delay.start` and reads them back;
   - sends `shutdown.return`, then `exec poweroff` whatever happened;
   - `--check` only sets and reads the delays.
-- `ship.sh`, on the Mac: `./ship.sh user@<zima-address>` packs the four files and copies the archive to `/tmp/zima-nut.tar.gz` on the Zima. The host is an argument so that the public repo carries no default.
+- `ship.sh`, on the Mac: `./ship.sh <user>@<zima-address>` packs the four files and copies the archive to `/tmp/zima-nut.tar.gz` on the Zima. The host is an argument so that the public repo carries no default.
 - Everything logs with tag `zima-nut`: `journalctl -t zima-nut`.
 
 ## Traps
