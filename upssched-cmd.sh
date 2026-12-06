@@ -9,6 +9,7 @@ DIR=/DATA/AppData/zima-nut
 . "$DIR/settings.env"
 : "${CHARGE_LOW:=30}" "${DRY_RUN:=1}" "${ONBATT_MAX_MIN:=20}" # defaults, should settings.env lack them
 UPS=ups@127.0.0.1
+OUTAGE=/run/zima-nut-onbatt # when the current outage began, in seconds since the epoch
 log() { logger -t zima-nut "$*"; }
 
 shut_down() {
@@ -26,7 +27,8 @@ shut_down() {
 watch_charge() {
   exec 9>/run/zima-nut-watch.lock
   flock -n 9 || exit 0 # one watcher at a time
-  started=$(date +%s)
+  local own_start started
+  own_start=$(date +%s)
   while :; do
     # A failed read is not the end of the outage: try again, stop only on a status without OB.
     if ! st="$(upsc "$UPS" ups.status 2>/dev/null)" || [ -z "$st" ]; then sleep 20; continue; fi
@@ -36,6 +38,10 @@ watch_charge() {
     esac
     charge="$(upsc "$UPS" battery.charge 2>/dev/null)"
     charge="${charge%%.*}"
+    # Time counts from the start of this outage (ONBATT writes it, ONLINE removes it), not from
+    # when this watcher took the lock: mains may come back and go again between two polls.
+    started="$(cat "$OUTAGE" 2>/dev/null)"
+    case "$started" in ''|*[!0-9]*) started=$own_start ;; esac
     minutes=$(( ($(date +%s) - started) / 60 ))
     if [ -n "$charge" ] && [ "$charge" -le "$CHARGE_LOW" ]; then
       shut_down "battery at ${charge}% (limit ${CHARGE_LOW}%)"
@@ -48,11 +54,12 @@ watch_charge() {
 
 case "${1:-}" in
   onbatt)
+    date +%s >"$OUTAGE"
     log "mains lost, on battery: shutdown at ${CHARGE_LOW}% charge or after ${ONBATT_MAX_MIN} min unless mains returns"
     setsid "$0" watch </dev/null >/dev/null 2>&1 &
     ;;
   watch)   watch_charge ;;
-  online)  log "mains is back" ;;
+  online)  rm -f "$OUTAGE"; log "mains is back" ;;
   lowbatt) log "UPS reports low battery: upsmon shuts down now" ;;
   commbad) log "lost contact with the UPS" ;;
   commok)  log "contact with the UPS restored" ;;

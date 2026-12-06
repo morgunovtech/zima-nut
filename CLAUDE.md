@@ -14,7 +14,7 @@ The install, the tests and the upkeep are `README.md` (English, the public one) 
 
 ## Current state (2026-12-06)
 
-- Installed on the Zima in `/DATA/AppData/zima-nut`, `DRY_RUN=0`, `CHARGE_LOW=30`. `./install.sh --check` is all ok.
+- Installed on the Zima in `/DATA/AppData/zima-nut`, `DRY_RUN=0`, `CHARGE_LOW=30`, `UPS_OFFDELAY=60`. `./install.sh --check` is all ok.
 - The self-check timer reports to a healthchecks.io check of the owner's (`HC_PING_URL` in `settings.env` on the Zima only).
 - The Zima: `user@<zima-address>` (Tailscale address, user `user`). Root: `sudo -i`, same password.
 - Verified on the hardware:
@@ -22,7 +22,7 @@ The install, the tests and the upkeep are `README.md` (English, the public one) 
   - the router and the Zima booting by themselves when mains came back.
 - Not verified yet:
   - a real discharge down to 30 %;
-  - whether the UPS honours `ups.delay.start`: it powered the outlets ~25 s after mains came back, not 180 s.
+  - the reboot in `poweroff.sh` when mains is back by the time the shutdown starts.
 
 ## Facts already settled (do not re-research)
 
@@ -38,6 +38,8 @@ The install, the tests and the upkeep are `README.md` (English, the public one) 
 - **No container.** A container cannot claim the USB device while the host's driver holds it. The Docker design of 0.1.0 is gone; do not bring it back.
 - **The web UI.** Its UPS switch shows Off and its dialog says "No available options" for this unit. Leave it alone: confirming that dialog may rewrite the working config.
 - **Noise.** `enphase-monitor@ups` fails in a loop in the journal. It is harmless and not ours.
+- **The UPS keeps its outlets off if mains returns too early.** If mains comes back between `shutdown.return` and the cut, the DS-UPS2000 still cuts the outlets and keeps them off, even after another outage, until its button is pressed. Tested twice on 2026-12-06, with `ups.delay.start` 180 (`S02R0003`) and 0 (`S02`). Hence the reboot in `poweroff.sh` when the status is OL, and `UPS_OFFDELAY` 60: the Zima's shutdown takes ~10–15 s by the journal.
+- **`ups.delay.start` counts from the cut**, not from mains returning: after a long outage the outlets come back seconds after mains.
 - **Megatec delays.** `offdelay` is 12..600 s and whole minutes above 60; `ondelay` is whole minutes. `poweroff.sh` sets both at runtime with `upsrw`.
 - **ZimaOS filesystem.** Buildroot, read-only root, no package manager. Persistent data lives under `/DATA`. `/DATA` is `user`'s home and is owned by root, so `scp` to `~` fails; `ship.sh` copies to `/tmp`.
 

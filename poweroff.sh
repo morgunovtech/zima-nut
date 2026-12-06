@@ -2,6 +2,8 @@
 # upsmon's SHUTDOWNCMD (install.sh points /etc/upsmon.conf here).
 # Before powering the Zima off it tells the UPS to cut its outlets in UPS_OFFDELAY seconds and
 # power them again UPS_ONDELAY seconds after mains is back, so the Zima boots by itself then.
+# If mains returns within those UPS_OFFDELAY seconds, this UPS still cuts the outlets and keeps
+# them off: keep UPS_OFFDELAY short, just above the Zima's shutdown time.
 # ZimaOS's own nutshutdown hook cannot do it: it runs after the /etc overlay that holds the
 # UPS config is unmounted, finds no killpower flag and skips the UPS.
 #   poweroff.sh --check   sets the delays and reads them back; sends nothing, powers nothing off.
@@ -9,7 +11,7 @@ DIR=/DATA/AppData/zima-nut
 UPS=ups@127.0.0.1
 # shellcheck source=settings.example.env
 . "$DIR/settings.env"
-: "${UPS_OFFDELAY:=120}" "${UPS_ONDELAY:=180}" # defaults, should settings.env lack them
+: "${UPS_OFFDELAY:=60}" "${UPS_ONDELAY:=180}" # defaults, should settings.env lack them
 PW="$(cat "$DIR/upsd.pw")"
 log() { logger -t zima-nut "$*"; echo "zima-nut: $*"; }
 
@@ -28,6 +30,15 @@ if [ "${1:-}" = --check ]; then
   log "check FAILED: could not set ups.delay.shutdown/ups.delay.start as user zimanut"
   exit 1
 fi
+
+# Mains came back while upsmon was deciding: reboot instead. This UPS (Megatec, firmware V3.65)
+# cuts its outlets even when mains returns before UPS_OFFDELAY runs out, and then keeps them off
+# until someone presses its button, so shutdown.return must only go out while still on battery.
+st="$(upsc "$UPS" ups.status 2>/dev/null)"
+case " $st " in
+  *" OL "*) log "mains is back (status $st): rebooting instead of powering off, no UPS command"
+    exec /usr/sbin/reboot ;;
+esac
 
 # Power off whatever happens below: a failed UPS command must not keep the Zima running on battery.
 if set_delays; then

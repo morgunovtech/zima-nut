@@ -26,7 +26,12 @@ check() {
   : "${CHARGE_LOW:=30}" "${DRY_RUN:=1}" "${ONBATT_MAX_MIN:=20}"
   grep -q '^\[zimanut\]' /etc/upsd.users && ok "user zimanut in /etc/upsd.users" || fail "no user zimanut in /etc/upsd.users"
   grep -q "^SHUTDOWNCMD \"$DIR/poweroff.sh\"" /etc/upsmon.conf && ok "SHUTDOWNCMD is poweroff.sh" || fail "SHUTDOWNCMD is not $DIR/poweroff.sh"
+  grep -Eq '^NOTIFYCMD[[:space:]].*upssched' /etc/upsmon.conf && ok "NOTIFYCMD is upssched" || fail "NOTIFYCMD in /etc/upsmon.conf is not upssched"
+  for ev in ONBATT ONLINE; do
+    grep -Eq "^NOTIFYFLAG[[:space:]]+${ev}[[:space:]].*EXEC" /etc/upsmon.conf && ok "upsmon passes $ev to upssched" || fail "no NOTIFYFLAG $ev with EXEC in /etc/upsmon.conf"
+  done
   grep -q "^CMDSCRIPT $DIR/upssched-cmd.sh" /etc/upssched.conf && ok "CMDSCRIPT is upssched-cmd.sh" || fail "CMDSCRIPT is not $DIR/upssched-cmd.sh"
+  grep -q '^AT ONBATT \* EXECUTE onbatt' /etc/upssched.conf && ok "ONBATT starts the charge watcher" || fail "no ONBATT rule in /etc/upssched.conf"
   grep -q 'START-TIMER' /etc/upssched.conf && fail "a ZimaOS timer is back in /etc/upssched.conf" || ok "no ZimaOS shutdown timer"
   for s in nut-driver@ups nut-server nut-monitor zima-nut-check.timer; do
     systemctl is-active -q "$s" && ok "$s active" || fail "$s not active"
@@ -54,12 +59,23 @@ report() {
 }
 
 do_install() {
+  if [ ! -d backup ]; then
+    # All originals or none: --uninstall relies on every file being there.
+    rm -rf backup.tmp && mkdir backup.tmp || return 1
+    for f in $FILES; do
+      cp -p "$f" backup.tmp/ || { echo "could not back up $f: nothing changed"; rm -rf backup.tmp; return 1; }
+    done
+    mv backup.tmp backup || { echo "could not publish backup/: nothing changed"; return 1; }
+    echo "originals saved to $DIR/backup/"
+  fi
   # The driver config that last worked is kept in ups.conf.good. If the UPS stops answering and
   # /etc/ups.conf has changed since (a ZimaOS update, the web UI), the one that worked goes back.
   if upsc ups@127.0.0.1 ups.status >/dev/null 2>&1; then
     cp -p /etc/ups.conf ups.conf.good
   elif [ -f ups.conf.good ] && ! cmp -s ups.conf.good /etc/ups.conf; then
-    cp -p ups.conf.good /etc/ups.conf && echo "put back /etc/ups.conf that worked"
+    # The replaced file stays here, so a change made on purpose is not lost.
+    cp -p /etc/ups.conf ups.conf.replaced
+    cp -p ups.conf.good /etc/ups.conf && echo "put back /etc/ups.conf that worked; the one it replaced is in $DIR/ups.conf.replaced"
     systemctl restart nut-driver@ups
     sleep 5
   fi
@@ -73,15 +89,6 @@ do_install() {
     esac
   done <settings.example.env
   chmod 0755 install.sh poweroff.sh upssched-cmd.sh
-  if [ ! -d backup ]; then
-    # All originals or none: --uninstall relies on every file being there.
-    rm -rf backup.tmp && mkdir backup.tmp || return 1
-    for f in $FILES; do
-      cp -p "$f" backup.tmp/ || { echo "could not back up $f: nothing changed"; rm -rf backup.tmp; return 1; }
-    done
-    mv backup.tmp backup || { echo "could not publish backup/: nothing changed"; return 1; }
-    echo "originals saved to $DIR/backup/"
-  fi
   if [ ! -s upsd.pw ]; then
     (umask 077; head -c 24 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' >upsd.pw)
   fi
@@ -106,8 +113,25 @@ do_install() {
   mv /etc/upsd.users.new /etc/upsd.users
 
   sed -i "s|^SHUTDOWNCMD .*|SHUTDOWNCMD \"$DIR/poweroff.sh\"|" /etc/upsmon.conf
+  # upsmon must hand ONBATT and ONLINE to upssched, or the charge watcher never starts.
+  if ! grep -Eq '^NOTIFYCMD[[:space:]].*upssched' /etc/upsmon.conf; then
+    local upssched
+    upssched="$(command -v upssched || echo /usr/sbin/upssched)"
+    sed -Ei '/^NOTIFYCMD[[:space:]]/d' /etc/upsmon.conf
+    echo "NOTIFYCMD $upssched" >>/etc/upsmon.conf
+  fi
+  for ev in ONBATT ONLINE; do
+    # ZimaOS separates the fields with a tab.
+    if grep -Eq "^NOTIFYFLAG[[:space:]]+${ev}[[:space:]]" /etc/upsmon.conf; then
+      grep -Eq "^NOTIFYFLAG[[:space:]]+${ev}[[:space:]].*EXEC" /etc/upsmon.conf ||
+        sed -Ei "s/^NOTIFYFLAG[[:space:]]+${ev}[[:space:]].*/&+EXEC/" /etc/upsmon.conf
+    else
+      echo "NOTIFYFLAG $ev SYSLOG+WALL+EXEC" >>/etc/upsmon.conf
+    fi
+  done
 
-  cat >/etc/upssched.conf <<EOF
+  # Written whole, then moved: a half-written file could keep CMDSCRIPT but lose the ONBATT rule.
+  cat >/etc/upssched.conf.new <<EOF
 # Written by $DIR/install.sh. The original is in $DIR/backup/.
 CMDSCRIPT $DIR/upssched-cmd.sh
 PIPEFN /var/state/ups/upssched/upssched.pipe
@@ -118,6 +142,7 @@ AT LOWBATT * EXECUTE lowbatt
 AT COMMBAD * EXECUTE commbad
 AT COMMOK * EXECUTE commok
 EOF
+  mv /etc/upssched.conf.new /etc/upssched.conf
 
   cat >"$UNIT_DIR/zima-nut-check.service" <<EOF
 [Unit]
@@ -144,6 +169,7 @@ WantedBy=timers.target
 EOF
   systemctl daemon-reload
   systemctl enable --now zima-nut-check.timer >/dev/null 2>&1
+  rm -f uninstalled
 
   systemctl restart nut-server nut-monitor
   sleep 3
@@ -153,6 +179,8 @@ EOF
 
 heal() {
   local out rc
+  # A self-check that was waiting for --uninstall to finish must not install everything again.
+  [ ! -f uninstalled ] || { echo "uninstalled: nothing to heal"; return 0; }
   out="$(check 2>&1)"
   rc=$?
   if [ $rc -ne 0 ]; then
@@ -173,11 +201,16 @@ $(do_install 2>&1)"
   return $rc
 }
 
+# Install, heal and uninstall take turns: an uninstall waits for a running self-check.
+exec 8>/run/zima-nut-install.lock
+flock 8
+
 case "${1:-}" in
   --check) check; exit $? ;;
   --heal) heal; exit $? ;;
   --uninstall)
     [ -d backup ] || { echo "no backup/ here, nothing to restore"; exit 1; }
+    touch uninstalled # a self-check started before the timer went stops here
     systemctl disable --now zima-nut-check.timer >/dev/null 2>&1
     rm -f "$UNIT_DIR/zima-nut-check.service" "$UNIT_DIR/zima-nut-check.timer"
     systemctl daemon-reload
@@ -186,6 +219,7 @@ case "${1:-}" in
     systemctl restart nut-server nut-monitor
     [ $bad = 0 ] || exit 1
     echo "original ZimaOS files restored from backup/, self-check timer removed"
+    [ ! -f ups.conf.replaced ] || echo "note: a self-check once replaced /etc/ups.conf; the replaced file is $DIR/ups.conf.replaced"
     exit 0 ;;
   "") do_install; exit $? ;;
   *) echo "usage: $0 [--check|--heal|--uninstall]"; exit 2 ;;
