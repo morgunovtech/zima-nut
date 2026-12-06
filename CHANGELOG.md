@@ -8,6 +8,7 @@
 - `poweroff.sh` sends `shutdown.return` before `poweroff`. ZimaOS's own `nutshutdown` hook never does: it runs after the `/etc` overlay holding the UPS config is unmounted.
 - Self-check: `zima-nut-check.timer` runs `install.sh --heal` 5 min after boot and daily, reinstalls what a ZimaOS update rewrote, and reports to healthchecks.io (`HC_PING_URL`), which also alerts when the reports stop.
 - `poweroff.sh` still sends `shutdown.return` when the UPS rejects the delays, with the driver's own delays.
+- The charge watcher retries a failed status read instead of stopping for the rest of the outage.
 - `install.sh` adds settings missing from an older `settings.env`, backs up all originals or none, and writes `/etc/upsd.users` with owner-only permissions from the start.
 - `ship.sh` copies to `/tmp` on the Zima (the home folder `/DATA` is root's) and takes the host as an argument.
 - README in English with a Russian twin, MIT license, CI with gitleaks and shellcheck, Dependabot for the Actions.

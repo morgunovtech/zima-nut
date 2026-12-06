@@ -14,7 +14,10 @@ watch_charge() {
   exec 9>/run/zima-nut-watch.lock
   flock -n 9 || exit 0 # one watcher at a time
   while :; do
-    case " $(upsc "$UPS" ups.status 2>/dev/null) " in
+    # A failed read is not the end of the outage: try again, stop only on a status without OB.
+    st="$(upsc "$UPS" ups.status 2>/dev/null)"
+    if [ -z "$st" ]; then sleep 20; continue; fi
+    case " $st " in
       *" OB "*) ;;
       *) log "not on battery any more: charge watch stopped"; exit 0 ;;
     esac
