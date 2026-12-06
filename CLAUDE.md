@@ -14,6 +14,7 @@ The install, the tests and the upkeep are `README.md` (English, the public one) 
 
 ## Current state (2026-12-06)
 
+- ZimaOS 1.8.1: the update from 1.8.0 kept the setup (`--check` all ok right after the boot), and `zima-nut-check.service` repaired a `SHUTDOWNCMD` broken on purpose.
 - Installed on the Zima in `/DATA/AppData/zima-nut`, `DRY_RUN=0`, `CHARGE_LOW=30`, `UPS_OFFDELAY=60`. `./install.sh --check` is all ok.
 - The self-check timer reports to a healthchecks.io check of the owner's (`HC_PING_URL` in `settings.env` on the Zima only).
 - The Zima's address and user: `~/ClaudeContext/zima-nut.md` (outside git: the repo is public). Root: `sudo -i`, same password.

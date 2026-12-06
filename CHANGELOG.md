@@ -21,7 +21,7 @@
 - `ship.sh` copies into `/tmp/zima-nut` on the Zima, a folder private to the SSH user (the home folder `/DATA` is root's), and takes the host as an argument.
 - `install.sh` keeps its staging copy of `/etc/upsmon.conf` private; a restarted upsmon no longer moves the start of the outage the time backstop counts from.
 - README in English with a Russian twin, MIT license, CI with gitleaks and shellcheck, Dependabot for the Actions.
-- Tested on the hardware: the forced shutdown, the outlets cut ~2 min later, the router and the Zima booting by themselves when mains returned.
+- Tested on the hardware: the forced shutdown, the outlets cut `UPS_OFFDELAY` seconds later, the router and the Zima booting by themselves when mains returned; the update to ZimaOS 1.8.1 kept the setup, and the self-check repaired a broken `SHUTDOWNCMD`.
 
 ## 0.1.0 — 2026-12-06
 
