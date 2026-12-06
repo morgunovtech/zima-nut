@@ -1,0 +1,7 @@
+# Monthly PRs for the Actions; the scripts have no dependencies of their own.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly

@@ -4,7 +4,9 @@
 # upsmon itself still shuts down on the UPS's low-battery flag (LB), whichever comes first.
 set -u
 DIR=/DATA/AppData/zima-nut
+# shellcheck source=settings.example.env
 . "$DIR/settings.env"
+: "${CHARGE_LOW:=30}" "${DRY_RUN:=1}" # defaults, should settings.env lack them
 UPS=ups@127.0.0.1
 log() { logger -t zima-nut "$*"; }
 

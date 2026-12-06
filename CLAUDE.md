@@ -10,11 +10,12 @@ Three scripts that plug into the NUT that **ZimaOS** already runs on the owner's
 - send the UPS `shutdown.return` right before, so it cuts its outlets and powers them again when mains returns;
 - the board then boots by itself.
 
-The install, the tests and the upkeep are `README.md`. What changed and when is `CHANGELOG.md`.
+The install, the tests and the upkeep are `README.md` (English, the public one) and its Russian twin `README.ru.md`: change both together. What changed and when is `CHANGELOG.md`. The repo is public (MIT); it is deliberately not in `~/PROJECTS.md` or `projects.json` (the owner: too small).
 
 ## Current state (2026-12-06)
 
 - Installed on the Zima in `/DATA/AppData/zima-nut`, `DRY_RUN=0`, `CHARGE_LOW=30`. `./install.sh --check` is all ok.
+- The self-check timer reports to a healthchecks.io check of the owner's (`HC_PING_URL` in `settings.env` on the Zima only).
 - The Zima: `user@<zima-address>` (Tailscale address, user `user`). Root: `sudo -i`, same password.
 - Verified on the hardware:
   - the FSD, the `shutdown.return` and the outlets going off about 2 min later;
@@ -65,7 +66,9 @@ The install, the tests and the upkeep are `README.md`. What changed and when is 
   - rewrites `/etc/upssched.conf` without ZimaOS's 5-minute timer;
   - restarts `nut-server` and `nut-monitor`.
 
-  `--check` verifies all of it and exits 1 on a failure. `--uninstall` restores `backup/`.
+  - installs `zima-nut-check.timer` (5 min after boot, daily), which runs `install.sh --heal`.
+
+  `--check` verifies all of it and exits 1 on a failure. `--heal` runs `--check`, installs again if it failed, and pings `HC_PING_URL` (`/fail` on failure): if a ZimaOS update wipes the timer, the pings stop and healthchecks.io alerts. `--uninstall` restores `backup/` and removes the timer.
 - `upssched-cmd.sh`, the CMDSCRIPT:
   - ONBATT starts a detached watcher (one at a time, `flock`);
   - the watcher polls `battery.charge` every 20 s while the status has `OB`;
@@ -76,13 +79,14 @@ The install, the tests and the upkeep are `README.md`. What changed and when is 
   - sets `ups.delay.shutdown` and `ups.delay.start` and reads them back;
   - sends `shutdown.return`, then `exec poweroff` whatever happened;
   - `--check` only sets and reads the delays.
-- `ship.sh`, on the Mac: packs the four files and copies the archive to `/tmp/zima-nut.tar.gz` on the Zima.
+- `ship.sh`, on the Mac: `./ship.sh user@<zima-address>` packs the four files and copies the archive to `/tmp/zima-nut.tar.gz` on the Zima. The host is an argument so that the public repo carries no default.
 - Everything logs with tag `zima-nut`: `journalctl -t zima-nut`.
 
 ## Traps
 
 - `settings.env` and `upsd.pw` live only on the Zima. They are never shipped and are in `.gitignore`. Re-running `install.sh` keeps both.
-- `settings.env` is sourced by shell: `KEY=value`, no spaces around `=`.
+- `settings.env` is sourced by shell: `KEY=value`, no spaces around `=`. `install.sh` appends keys that a newer `settings.example.env` adds; the scripts also default `CHARGE_LOW`, `DRY_RUN` and the delays, so an old file cannot switch the watcher off.
+- Every script sources `settings.env` under a `# shellcheck source=settings.example.env` line: CI runs `shellcheck -x`, and a new setting must be in the example.
 - In a test with `CHARGE_LOW=100` and `DRY_RUN=0` any mains loss shuts the Zima down at once. Always put `CHARGE_LOW=30` back and run `--check` (README step 5).
 - A ZimaOS update, or saving the UPS settings in the web UI, may rewrite `/etc/upsmon.conf` or `/etc/upssched.conf`. `./install.sh --check` shows it; `./install.sh` fixes it.
 - Not changed, the owner knows:
@@ -91,4 +95,4 @@ The install, the tests and the upkeep are `README.md`. What changed and when is 
 
 ## Release
 
-There is no CI and no deploy pipeline: the Zima runs whatever was last shipped and installed there. Record each change in `CHANGELOG.md` (`## x.y.z — YYYY-MM-DD`).
+CI runs gitleaks and shellcheck. `land` does not know this repo and branch protection needs a public repo, so merge by hand with `gh pr merge --squash` after green CI and the CodeRabbit review, then tag `vX.Y.Z`. There is no deploy pipeline: the Zima runs whatever was last shipped and installed there (README steps 1–2), so a merged change is not live until it is installed. Record each change in `CHANGELOG.md` (`## x.y.z — YYYY-MM-DD`).

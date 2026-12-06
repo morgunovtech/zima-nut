@@ -2,14 +2,18 @@
 # Run as root on the Zima from /DATA/AppData/zima-nut. Plugs zima-nut into ZimaOS's own NUT:
 #   - /etc/upsd.users: user zimanut, allowed to set the UPS delays and send shutdown.return;
 #   - /etc/upsmon.conf: SHUTDOWNCMD -> poweroff.sh (shutdown.return, then poweroff);
-#   - /etc/upssched.conf: CMDSCRIPT -> upssched-cmd.sh (shutdown at CHARGE_LOW %), no 5-minute timer.
+#   - /etc/upssched.conf: CMDSCRIPT -> upssched-cmd.sh (shutdown at CHARGE_LOW %), no 5-minute timer;
+#   - /etc/systemd/system: zima-nut-check.timer runs "install.sh --heal" 5 min after boot and daily.
 # The first run keeps the original files in backup/. ZimaOS keeps /etc in an overlay that survives
 # reboots, but an update or a change of the UPS settings in the web UI may rewrite these files:
 #   ./install.sh --check      reports whether everything is still in place (exit 1 if not)
-#   ./install.sh --uninstall  puts the original files back
+#   ./install.sh --heal       --check; if it fails, install again and check again. Reports the
+#                             result to HC_PING_URL (healthchecks.io) when settings.env sets it
+#   ./install.sh --uninstall  puts the original files back and removes the timer
 set -u
 DIR=/DATA/AppData/zima-nut
 FILES="/etc/upsd.users /etc/upsmon.conf /etc/upssched.conf"
+UNIT_DIR=/etc/systemd/system
 cd "$DIR" || exit 1
 [ "$(id -u)" = 0 ] || { echo "run as root (sudo -i)"; exit 1; }
 
@@ -17,65 +21,83 @@ check() {
   local bad=0
   ok()   { echo "  ok    $*"; }
   fail() { echo "  FAIL  $*"; bad=1; }
+  # shellcheck source=settings.example.env
+  . ./settings.env
+  : "${CHARGE_LOW:=30}" "${DRY_RUN:=1}"
   grep -q '^\[zimanut\]' /etc/upsd.users && ok "user zimanut in /etc/upsd.users" || fail "no user zimanut in /etc/upsd.users"
   grep -q "^SHUTDOWNCMD \"$DIR/poweroff.sh\"" /etc/upsmon.conf && ok "SHUTDOWNCMD is poweroff.sh" || fail "SHUTDOWNCMD is not $DIR/poweroff.sh"
   grep -q "^CMDSCRIPT $DIR/upssched-cmd.sh" /etc/upssched.conf && ok "CMDSCRIPT is upssched-cmd.sh" || fail "CMDSCRIPT is not $DIR/upssched-cmd.sh"
   grep -q 'START-TIMER' /etc/upssched.conf && fail "a ZimaOS timer is back in /etc/upssched.conf" || ok "no ZimaOS shutdown timer"
-  for s in nut-driver@ups nut-server nut-monitor; do
+  for s in nut-driver@ups nut-server nut-monitor zima-nut-check.timer; do
     systemctl is-active -q "$s" && ok "$s active" || fail "$s not active"
   done
   local st; st="$(upsc ups@127.0.0.1 ups.status 2>/dev/null)"
   [ -n "$st" ] && ok "UPS status: $st, charge $(upsc ups@127.0.0.1 battery.charge 2>/dev/null)%" || fail "upsc cannot read the UPS"
   ./poweroff.sh --check >/dev/null && ok "UPS delays settable by zimanut" || fail "poweroff.sh --check failed"
-  . ./settings.env
+  [ -n "${HC_PING_URL:-}" ] && ok "self-check reports to healthchecks.io" ||
+    echo "  note  HC_PING_URL is empty: nobody hears about it if this setup breaks"
   [ "$DRY_RUN" = 1 ] && echo "  note  DRY_RUN=1: at ${CHARGE_LOW}% it only logs" || ok "DRY_RUN=0: shuts down at ${CHARGE_LOW}%"
   return $bad
 }
 
-case "${1:-}" in
-  --check) check; exit $? ;;
-  --uninstall)
-    [ -d backup ] || { echo "no backup/ here, nothing to restore"; exit 1; }
-    for f in $FILES; do cp -p "backup/$(basename "$f")" "$f"; done
-    systemctl restart nut-server nut-monitor
-    echo "original ZimaOS files restored from backup/"
-    exit 0 ;;
-  "") ;;
-  *) echo "usage: $0 [--check|--uninstall]"; exit 2 ;;
-esac
+# $1: "" for success, "/fail" for failure; $2: the report, shown in the healthchecks.io event.
+report() {
+  # shellcheck source=settings.example.env
+  . ./settings.env
+  [ -n "${HC_PING_URL:-}" ] || return 0
+  if command -v curl >/dev/null; then
+    curl -fsS -m 15 --retry 3 --data-raw "$2" "$HC_PING_URL$1" >/dev/null 2>&1 && return 0
+  elif command -v wget >/dev/null; then
+    wget -q -T 15 -O /dev/null --post-data="$2" "$HC_PING_URL$1" 2>/dev/null && return 0
+  fi
+  logger -t zima-nut "could not reach healthchecks.io"
+}
 
-grep -q 'nutdrv_qx' /etc/ups.conf || { echo "/etc/ups.conf does not use nutdrv_qx: is the ZimaOS UPS driver set up?"; exit 1; }
-[ -f settings.env ] || cp settings.example.env settings.env
-chmod 0755 poweroff.sh upssched-cmd.sh
-if [ ! -d backup ]; then
-  mkdir backup
-  for f in $FILES; do cp -p "$f" backup/; done
-  echo "originals saved to $DIR/backup/"
-fi
-if [ ! -s upsd.pw ]; then
-  (umask 077; head -c 24 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' >upsd.pw)
-fi
+do_install() {
+  [ -f /etc/ups.conf ] && grep -q '^\[ups\]' /etc/ups.conf ||
+    { echo "/etc/ups.conf has no [ups] section: turn on the ZimaOS UPS driver first"; return 1; }
+  [ -f settings.env ] || cp settings.example.env settings.env
+  # Settings added by a newer version go to the end of settings.env with their default value.
+  while IFS= read -r line; do
+    case "$line" in
+      [A-Z]*=*) grep -q "^${line%%=*}=" settings.env || { echo "$line" >>settings.env; echo "added ${line%%=*} to settings.env"; } ;;
+    esac
+  done <settings.example.env
+  chmod 0755 install.sh poweroff.sh upssched-cmd.sh
+  if [ ! -d backup ]; then
+    # All originals or none: --uninstall relies on every file being there.
+    rm -rf backup.tmp && mkdir backup.tmp || return 1
+    for f in $FILES; do
+      cp -p "$f" backup.tmp/ || { echo "could not back up $f: nothing changed"; rm -rf backup.tmp; return 1; }
+    done
+    mv backup.tmp backup && echo "originals saved to $DIR/backup/"
+  fi
+  if [ ! -s upsd.pw ]; then
+    (umask 077; head -c 24 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' >upsd.pw)
+  fi
 
-# upsd.users: replace our block, keep the rest.
-{
-  sed '/^# zima-nut begin/,/^# zima-nut end/d' /etc/upsd.users
-  echo
-  echo "# zima-nut begin"
-  echo "[zimanut]"
-  echo "    password = $(cat upsd.pw)"
-  echo "    actions = SET"
-  echo "    instcmds = shutdown.return"
-  echo "# zima-nut end"
-} | sed '/^$/N;/^\n$/D' >/etc/upsd.users.new
-# Readable by root and upsd's group only: the passwords in it can cut the UPS outlets.
-upsd_group="$(stat -c %G "/proc/$(pidof upsd | cut -d' ' -f1)" 2>/dev/null || echo root)"
-chown "root:$upsd_group" /etc/upsd.users.new
-chmod 0640 /etc/upsd.users.new
-mv /etc/upsd.users.new /etc/upsd.users
+  # upsd.users: replace our block, keep the rest. Born 0600: the passwords in it can cut the UPS
+  # outlets; then readable by root and upsd's group only.
+  (umask 077
+  {
+    sed '/^# zima-nut begin/,/^# zima-nut end/d' /etc/upsd.users
+    echo
+    echo "# zima-nut begin"
+    echo "[zimanut]"
+    echo "    password = $(cat upsd.pw)"
+    echo "    actions = SET"
+    echo "    instcmds = shutdown.return"
+    echo "# zima-nut end"
+  } | sed '/^$/N;/^\n$/D' >/etc/upsd.users.new) || return 1
+  local upsd_group
+  upsd_group="$(stat -c %G "/proc/$(pidof upsd | cut -d' ' -f1)" 2>/dev/null || echo root)"
+  chown "root:$upsd_group" /etc/upsd.users.new
+  chmod 0640 /etc/upsd.users.new
+  mv /etc/upsd.users.new /etc/upsd.users
 
-sed -i "s|^SHUTDOWNCMD .*|SHUTDOWNCMD \"$DIR/poweroff.sh\"|" /etc/upsmon.conf
+  sed -i "s|^SHUTDOWNCMD .*|SHUTDOWNCMD \"$DIR/poweroff.sh\"|" /etc/upsmon.conf
 
-cat >/etc/upssched.conf <<EOF
+  cat >/etc/upssched.conf <<EOF
 # Written by $DIR/install.sh. The original is in $DIR/backup/.
 CMDSCRIPT $DIR/upssched-cmd.sh
 PIPEFN /var/state/ups/upssched/upssched.pipe
@@ -87,7 +109,72 @@ AT COMMBAD * EXECUTE commbad
 AT COMMOK * EXECUTE commok
 EOF
 
-systemctl restart nut-server nut-monitor
-sleep 3
-echo "installed. Check:"
-check
+  cat >"$UNIT_DIR/zima-nut-check.service" <<EOF
+[Unit]
+Description=zima-nut: check the UPS setup, repair it, report to healthchecks.io
+After=nut-monitor.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=$DIR/install.sh --heal
+EOF
+  cat >"$UNIT_DIR/zima-nut-check.timer" <<EOF
+[Unit]
+Description=zima-nut: daily self-check
+
+[Timer]
+OnBootSec=5min
+OnCalendar=daily
+RandomizedDelaySec=30min
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+EOF
+  systemctl daemon-reload
+  systemctl enable --now zima-nut-check.timer >/dev/null 2>&1
+
+  systemctl restart nut-server nut-monitor
+  sleep 3
+  echo "installed. Check:"
+  check
+}
+
+heal() {
+  local out rc
+  out="$(check 2>&1)"
+  rc=$?
+  if [ $rc -ne 0 ]; then
+    logger -t zima-nut "self-check failed, installing again"
+    out="$out
+--- installing again:
+$(do_install 2>&1)"
+    rc=$?
+  fi
+  if [ $rc -eq 0 ]; then
+    logger -t zima-nut "self-check OK"
+    report "" "$out"
+  else
+    logger -t zima-nut "self-check FAILED even after installing again: run $DIR/install.sh --check"
+    report /fail "$out"
+  fi
+  echo "$out"
+  return $rc
+}
+
+case "${1:-}" in
+  --check) check; exit $? ;;
+  --heal) heal; exit $? ;;
+  --uninstall)
+    [ -d backup ] || { echo "no backup/ here, nothing to restore"; exit 1; }
+    systemctl disable --now zima-nut-check.timer >/dev/null 2>&1
+    rm -f "$UNIT_DIR/zima-nut-check.service" "$UNIT_DIR/zima-nut-check.timer"
+    systemctl daemon-reload
+    for f in $FILES; do cp -p "backup/$(basename "$f")" "$f"; done
+    systemctl restart nut-server nut-monitor
+    echo "original ZimaOS files restored from backup/, self-check timer removed"
+    exit 0 ;;
+  "") do_install; exit $? ;;
+  *) echo "usage: $0 [--check|--heal|--uninstall]"; exit 2 ;;
+esac

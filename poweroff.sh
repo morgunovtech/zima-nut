@@ -7,7 +7,9 @@
 #   poweroff.sh --check   sets the delays and reads them back; sends nothing, powers nothing off.
 DIR=/DATA/AppData/zima-nut
 UPS=ups@127.0.0.1
+# shellcheck source=settings.example.env
 . "$DIR/settings.env"
+: "${UPS_OFFDELAY:=120}" "${UPS_ONDELAY:=180}" # defaults, should settings.env lack them
 PW="$(cat "$DIR/upsd.pw")"
 log() { logger -t zima-nut "$*"; echo "zima-nut: $*"; }
 
@@ -29,12 +31,14 @@ fi
 
 # Power off whatever happens below: a failed UPS command must not keep the Zima running on battery.
 if set_delays; then
-  if upscmd -u zimanut -p "$PW" -w "$UPS" shutdown.return >/dev/null 2>&1; then
-    log "UPS will cut its outlets in ${UPS_OFFDELAY}s and power them again ${UPS_ONDELAY}s after mains returns"
-  else
-    log "UPS refused shutdown.return: the Zima will NOT boot by itself when mains returns"
-  fi
+  when="in ${UPS_OFFDELAY}s and power them again ${UPS_ONDELAY}s after mains returns"
 else
-  log "could not set the UPS delays: shutdown.return not sent, the Zima will NOT boot by itself"
+  log "could not set the UPS delays: sending shutdown.return with the driver's own delays"
+  when="after the driver's own delay and power them again when mains returns"
+fi
+if upscmd -u zimanut -p "$PW" -w "$UPS" shutdown.return >/dev/null 2>&1; then
+  log "UPS will cut its outlets $when"
+else
+  log "UPS refused shutdown.return: the Zima will NOT boot by itself when mains returns"
 fi
 exec /usr/sbin/poweroff
