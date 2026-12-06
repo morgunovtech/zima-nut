@@ -127,6 +127,7 @@ do_install() {
 
   sed -i "s|^SHUTDOWNCMD .*|SHUTDOWNCMD \"$DIR/poweroff.sh\"|" /etc/upsmon.conf
   # upsmon must hand ONBATT and ONLINE to upssched, or the charge watcher never starts.
+  rm -f /etc/upsmon.conf.new # umask does not change the mode of one an interrupted run left
   case "$(notifycmd)" in
     *upssched*) ;;
     # The copy holds upsmon's password: umask 077 keeps it private until it is gone.
