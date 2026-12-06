@@ -75,8 +75,7 @@ The first run saves the original files to `/DATA/AppData/zima-nut/backup/`.
    ```sh
    sudo -i
    mkdir -p /DATA/AppData/zima-nut && cd /DATA/AppData/zima-nut
-   tar xzf /tmp/zima-nut/zima-nut.tar.gz && chown root:root ./*
-   ./install.sh
+   tar xzf /tmp/zima-nut/zima-nut.tar.gz && chown root:root ./* && ./install.sh
    ```
 
    Every check line says `ok`. The last one says `note DRY_RUN=1: at 30% it only logs`.

@@ -19,7 +19,7 @@
 - `--uninstall` waits for a running self-check and stops it from installing again; a `/etc/ups.conf` the self-check replaced is kept in `ups.conf.replaced`.
 - Found on the hardware: when mains returns between `shutdown.return` and the cut, the DS-UPS2000 still cuts its outlets and keeps them off until its button is pressed (with `ups.delay.start` 180 and 0 alike). `poweroff.sh` now reboots instead when mains is already back, and `UPS_OFFDELAY` defaults to 60 s instead of 120, which shortens that window.
 - `ship.sh` copies into `/tmp/zima-nut` on the Zima, a folder private to the SSH user (the home folder `/DATA` is root's), and takes the host as an argument.
-- `install.sh` keeps its staging copy of `/etc/upsmon.conf` private; a restarted upsmon no longer moves the start of the outage the time backstop counts from.
+- `install.sh` keeps its staging copy of `/etc/upsmon.conf` and `settings.env` (it holds `HC_PING_URL`) private; `--uninstall` stops a running charge watcher and fails if NUT does not restart; a restarted upsmon no longer moves the start of the outage the time backstop counts from.
 - README in English with a Russian twin, MIT license, CI with gitleaks and shellcheck, Dependabot for the Actions.
 - Tested on the hardware: the forced shutdown, the outlets cut `UPS_OFFDELAY` seconds later, the router and the Zima booting by themselves when mains returned; the update to ZimaOS 1.8.1 kept the setup, and the self-check repaired a broken `SHUTDOWNCMD`.
 

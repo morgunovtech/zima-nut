@@ -75,8 +75,7 @@
    ```sh
    sudo -i
    mkdir -p /DATA/AppData/zima-nut && cd /DATA/AppData/zima-nut
-   tar xzf /tmp/zima-nut/zima-nut.tar.gz && chown root:root ./*
-   ./install.sh
+   tar xzf /tmp/zima-nut/zima-nut.tar.gz && chown root:root ./* && ./install.sh
    ```
 
    Все строки проверки `ok`. Последняя: `note DRY_RUN=1: at 30% it only logs`.

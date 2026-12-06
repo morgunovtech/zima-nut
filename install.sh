@@ -94,6 +94,7 @@ do_install() {
   [ -f /etc/ups.conf ] && grep -q '^\[ups\]' /etc/ups.conf ||
     { echo "/etc/ups.conf has no [ups] section: turn on the ZimaOS UPS driver first"; return 1; }
   [ -f settings.env ] || cp settings.example.env settings.env
+  chmod 0600 settings.env # HC_PING_URL is in it; upsmon and upssched run as root on ZimaOS
   # Settings added by a newer version go to the end of settings.env with their default value.
   while IFS= read -r line; do
     case "$line" in
@@ -234,7 +235,10 @@ case "${1:-}" in
     systemctl daemon-reload
     bad=0
     for f in $FILES; do cp -p "backup/$(basename "$f")" "$f" || { echo "could not restore $f"; bad=1; }; done
-    systemctl restart nut-server nut-monitor
+    # A charge watcher of an outage in progress would still ask for a forced shutdown.
+    pkill -f "upssched-cmd.sh watch" || true
+    rm -f /run/zima-nut-onbatt
+    systemctl restart nut-server nut-monitor || { echo "could not restart nut-server and nut-monitor: check them before removing $DIR"; bad=1; }
     [ $bad = 0 ] || exit 1
     echo "original ZimaOS files restored from backup/, self-check timer removed"
     [ ! -f ups.conf.replaced ] || echo "note: a self-check once replaced /etc/ups.conf; the replaced file is $DIR/ups.conf.replaced"
