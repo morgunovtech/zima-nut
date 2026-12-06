@@ -4,11 +4,12 @@
 
 - Dropped the Docker container: ZimaOS 1.8.0 already runs NUT 2.8.4 for this UPS (USB `0665:5161`, `nutdrv_qx`), and a container cannot claim the USB device the host's driver holds. `Dockerfile`, `entrypoint.sh`, `probe.sh`, `start.sh` and `host-poweroff.sh` are gone.
 - `install.sh` plugs into ZimaOS's NUT: upsd user `zimanut`, `SHUTDOWNCMD` → `poweroff.sh`, `CMDSCRIPT` → `upssched-cmd.sh`, originals kept in `backup/`; `--check` and `--uninstall`.
-- Shutdown at `CHARGE_LOW` % on battery (default 30) instead of ZimaOS's fixed 5 minutes; LB still shuts down earlier.
+- Shutdown at `CHARGE_LOW` % on battery (default 30) or after `ONBATT_MAX_MIN` minutes on battery (default 20), instead of ZimaOS's fixed 5 minutes; LB still shuts down at once.
 - `poweroff.sh` sends `shutdown.return` before `poweroff`. ZimaOS's own `nutshutdown` hook never does: it runs after the `/etc` overlay holding the UPS config is unmounted.
 - Self-check: `zima-nut-check.timer` runs `install.sh --heal` 5 min after boot and daily, reinstalls what a ZimaOS update rewrote, and reports to healthchecks.io (`HC_PING_URL`), which also alerts when the reports stop.
 - `poweroff.sh` still sends `shutdown.return` when the UPS rejects the delays, with the driver's own delays.
 - The charge watcher retries a failed status read instead of stopping for the rest of the outage.
+- The self-check keeps the `/etc/ups.conf` that worked and puts it back if the UPS stops answering after the file changed.
 - `install.sh` adds settings missing from an older `settings.env`, backs up all originals or none, and writes `/etc/upsd.users` with owner-only permissions from the start.
 - `ship.sh` copies to `/tmp` on the Zima (the home folder `/DATA` is root's) and takes the host as an argument.
 - README in English with a Russian twin, MIT license, CI with gitleaks and shellcheck, Dependabot for the Actions.

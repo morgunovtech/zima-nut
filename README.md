@@ -12,7 +12,7 @@ zima-nut does not bring its own NUT. ZimaOS already runs NUT for a USB UPS; zima
 ## How it works
 
 - **Short outage.** The UPS carries the load. Nothing shuts down.
-- **Long outage.** At `CHARGE_LOW` % battery (30 by default) the Zima shuts down. It shuts down earlier if the UPS raises its own low-battery flag (LB).
+- **Long outage.** The Zima shuts down at `CHARGE_LOW` % battery (30 by default) or after `ONBATT_MAX_MIN` minutes on battery (20), whichever comes first. The time limit is the backstop for a wrong charge reading: the UPS guesses the charge from the battery voltage. It also shuts down at once if the UPS raises its own low-battery flag (LB).
 - **Right before power-off.** The Zima sends the UPS `shutdown.return`. `UPS_OFFDELAY` seconds later (120) the UPS cuts all its outlets, so the battery is not drained to zero.
 - **Mains is back.** The UPS powers its outlets again and everything on them boots. It never powers them from the battery, so the Zima does not boot into a half-empty battery.
 - **Self-check.** A systemd timer runs 5 minutes after boot and once a day. It checks the setup, repairs it if a ZimaOS update has rewritten it, and reports to [healthchecks.io](https://healthchecks.io).
@@ -48,6 +48,7 @@ zima-nut does not bring its own NUT. ZimaOS already runs NUT for a USB UPS; zima
 | `/etc/upsd.users` | Adds user `zimanut`, allowed to set the UPS delays and send `shutdown.return`. Its password is random, kept in `upsd.pw`, never in git. |
 | `/etc/upsmon.conf` | Points `SHUTDOWNCMD` to `poweroff.sh`: set the delays, send `shutdown.return`, then `poweroff`. |
 | `/etc/upssched.conf` | Points `CMDSCRIPT` to `upssched-cmd.sh`, which watches the charge on battery. ZimaOS's 5-minute timer is gone. |
+| `/etc/ups.conf` | Nothing. The config that works is kept in `ups.conf.good`; if the UPS stops answering after this file changed, the self-check puts the working one back. |
 | `/etc/systemd/system/zima-nut-check.{service,timer}` | Adds the self-check: `install.sh --heal` 5 min after boot and daily. |
 
 The first run saves the original files to `/DATA/AppData/zima-nut/backup/`.
@@ -106,7 +107,7 @@ The first run saves the original files to `/DATA/AppData/zima-nut/backup/`.
    ./install.sh --check
    ```
 
-   Every line says `ok`. The last one says `DRY_RUN=0: shuts down at 30%`.
+   Every line says `ok`. The last one says `DRY_RUN=0: shuts down at 30% or after 20 min on battery`.
 
 6. **Outside alert.**
    - On [healthchecks.io](https://healthchecks.io), create a check with a period of 1 day and a grace time of 2 hours.
@@ -138,6 +139,7 @@ sudo -i
 | Key | Default | Meaning |
 |---|---|---|
 | `CHARGE_LOW` | 30 | Battery % at which the Zima shuts down. The UPS estimates the charge from battery voltage, which is rough under load. |
+| `ONBATT_MAX_MIN` | 20 | Minutes on battery after which the Zima shuts down whatever the charge. 0 turns it off. |
 | `UPS_OFFDELAY` | 120 | Seconds from the command to the outlets going off. Must cover the Zima's shutdown, which takes under a minute. Megatec limits: 12..600, whole minutes above 60. |
 | `UPS_ONDELAY` | 180 | Seconds from mains return to the outlets going on, in whole minutes. |
 | `DRY_RUN` | 1 | 1: at the threshold, only log. 0: shut down. |
@@ -154,6 +156,6 @@ So anyone who can reach port 3493 can make the Zima shut down. On a home network
 
 | What | Where | How to remove |
 |---|---|---|
-| Scripts, `settings.env`, `upsd.pw`, `backup/` | The Zima, `/DATA/AppData/zima-nut` | First `install.sh --uninstall`, then `rm -rf /DATA/AppData/zima-nut`. |
+| Scripts, `settings.env`, `upsd.pw`, `ups.conf.good`, `backup/` | The Zima, `/DATA/AppData/zima-nut` | First `install.sh --uninstall`, then `rm -rf /DATA/AppData/zima-nut`. |
 | User `zimanut`, `SHUTDOWNCMD`, `CMDSCRIPT`, the self-check timer | The Zima, `/etc` | `install.sh --uninstall` |
 | The self-check | The owner's healthchecks.io account | Delete the check there. |

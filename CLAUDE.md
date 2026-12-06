@@ -66,13 +66,14 @@ The install, the tests and the upkeep are `README.md` (English, the public one) 
   - rewrites `/etc/upssched.conf` without ZimaOS's 5-minute timer;
   - restarts `nut-server` and `nut-monitor`.
 
+  - keeps the `/etc/ups.conf` that works in `ups.conf.good` and puts it back if the UPS stops answering after that file changed;
   - installs `zima-nut-check.timer` (5 min after boot, daily), which runs `install.sh --heal`.
 
   `--check` verifies all of it and exits 1 on a failure. `--heal` runs `--check`, installs again if it failed, and pings `HC_PING_URL` (`/fail` on failure): if a ZimaOS update wipes the timer, the pings stop and healthchecks.io alerts. `--uninstall` restores `backup/` and removes the timer.
 - `upssched-cmd.sh`, the CMDSCRIPT:
   - ONBATT starts a detached watcher (one at a time, `flock`);
   - the watcher polls `battery.charge` every 20 s while the status has `OB`;
-  - at `CHARGE_LOW` it runs `upsmon -c fsd`, or with `DRY_RUN=1` only logs.
+  - at `CHARGE_LOW` %, or after `ONBATT_MAX_MIN` minutes on battery, it runs `upsmon -c fsd`, or with `DRY_RUN=1` only logs. The time limit is there because the charge is the UPS's guess from the voltage.
 
   LB still makes upsmon shut down earlier.
 - `poweroff.sh`, the SHUTDOWNCMD:

@@ -23,7 +23,7 @@ check() {
   fail() { echo "  FAIL  $*"; bad=1; }
   # shellcheck source=settings.example.env
   . ./settings.env
-  : "${CHARGE_LOW:=30}" "${DRY_RUN:=1}"
+  : "${CHARGE_LOW:=30}" "${DRY_RUN:=1}" "${ONBATT_MAX_MIN:=20}"
   grep -q '^\[zimanut\]' /etc/upsd.users && ok "user zimanut in /etc/upsd.users" || fail "no user zimanut in /etc/upsd.users"
   grep -q "^SHUTDOWNCMD \"$DIR/poweroff.sh\"" /etc/upsmon.conf && ok "SHUTDOWNCMD is poweroff.sh" || fail "SHUTDOWNCMD is not $DIR/poweroff.sh"
   grep -q "^CMDSCRIPT $DIR/upssched-cmd.sh" /etc/upssched.conf && ok "CMDSCRIPT is upssched-cmd.sh" || fail "CMDSCRIPT is not $DIR/upssched-cmd.sh"
@@ -36,7 +36,7 @@ check() {
   ./poweroff.sh --check >/dev/null && ok "UPS delays settable by zimanut" || fail "poweroff.sh --check failed"
   [ -n "${HC_PING_URL:-}" ] && ok "self-check reports to healthchecks.io" ||
     echo "  note  HC_PING_URL is empty: nobody hears about it if this setup breaks"
-  [ "$DRY_RUN" = 1 ] && echo "  note  DRY_RUN=1: at ${CHARGE_LOW}% it only logs" || ok "DRY_RUN=0: shuts down at ${CHARGE_LOW}%"
+  [ "$DRY_RUN" = 1 ] && echo "  note  DRY_RUN=1: at ${CHARGE_LOW}% or after ${ONBATT_MAX_MIN} min it only logs" || ok "DRY_RUN=0: shuts down at ${CHARGE_LOW}% or after ${ONBATT_MAX_MIN} min on battery"
   return $bad
 }
 
@@ -54,6 +54,15 @@ report() {
 }
 
 do_install() {
+  # The driver config that last worked is kept in ups.conf.good. If the UPS stops answering and
+  # /etc/ups.conf has changed since (a ZimaOS update, the web UI), the one that worked goes back.
+  if upsc ups@127.0.0.1 ups.status >/dev/null 2>&1; then
+    cp -p /etc/ups.conf ups.conf.good
+  elif [ -f ups.conf.good ] && ! cmp -s ups.conf.good /etc/ups.conf; then
+    cp -p ups.conf.good /etc/ups.conf && echo "put back /etc/ups.conf that worked"
+    systemctl restart nut-driver@ups
+    sleep 5
+  fi
   [ -f /etc/ups.conf ] && grep -q '^\[ups\]' /etc/ups.conf ||
     { echo "/etc/ups.conf has no [ups] section: turn on the ZimaOS UPS driver first"; return 1; }
   [ -f settings.env ] || cp settings.example.env settings.env
@@ -70,7 +79,8 @@ do_install() {
     for f in $FILES; do
       cp -p "$f" backup.tmp/ || { echo "could not back up $f: nothing changed"; rm -rf backup.tmp; return 1; }
     done
-    mv backup.tmp backup && echo "originals saved to $DIR/backup/"
+    mv backup.tmp backup || { echo "could not publish backup/: nothing changed"; return 1; }
+    echo "originals saved to $DIR/backup/"
   fi
   if [ ! -s upsd.pw ]; then
     (umask 077; head -c 24 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' >upsd.pw)
@@ -171,8 +181,10 @@ case "${1:-}" in
     systemctl disable --now zima-nut-check.timer >/dev/null 2>&1
     rm -f "$UNIT_DIR/zima-nut-check.service" "$UNIT_DIR/zima-nut-check.timer"
     systemctl daemon-reload
-    for f in $FILES; do cp -p "backup/$(basename "$f")" "$f"; done
+    bad=0
+    for f in $FILES; do cp -p "backup/$(basename "$f")" "$f" || { echo "could not restore $f"; bad=1; }; done
     systemctl restart nut-server nut-monitor
+    [ $bad = 0 ] || exit 1
     echo "original ZimaOS files restored from backup/, self-check timer removed"
     exit 0 ;;
   "") do_install; exit $? ;;
