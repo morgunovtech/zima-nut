@@ -1,22 +1,46 @@
 #!/bin/bash
-# upssched's CMDSCRIPT: logs UPS events and turns a long stay on battery into FSD.
+# upssched's CMDSCRIPT (install.sh points /etc/upssched.conf here).
+# On battery it watches battery.charge and asks upsmon for a forced shutdown at CHARGE_LOW %.
+# upsmon itself still shuts down on the UPS's low-battery flag (LB), whichever comes first.
 set -u
-. /run/nut/zima-nut.env
-log() { printf '%s upssched: %s\n' "$(date '+%F %T')" "$*" >>/run/nut/console; }
+DIR=/DATA/AppData/zima-nut
+. "$DIR/settings.env"
+UPS=ups@127.0.0.1
+log() { logger -t zima-nut "$*"; }
+
+watch_charge() {
+  exec 9>/run/zima-nut-watch.lock
+  flock -n 9 || exit 0 # one watcher at a time
+  while :; do
+    case " $(upsc "$UPS" ups.status 2>/dev/null) " in
+      *" OB "*) ;;
+      *) log "not on battery any more: charge watch stopped"; exit 0 ;;
+    esac
+    charge="$(upsc "$UPS" battery.charge 2>/dev/null)"
+    charge="${charge%%.*}"
+    if [ -n "$charge" ] && [ "$charge" -le "$CHARGE_LOW" ]; then
+      if [ "$DRY_RUN" = 1 ]; then
+        log "DRY_RUN=1: battery at ${charge}% (limit ${CHARGE_LOW}%), would ask upsmon for a forced shutdown"
+        exit 0
+      fi
+      log "battery at ${charge}% (limit ${CHARGE_LOW}%): asking upsmon for a forced shutdown"
+      /usr/sbin/upsmon -c fsd
+      exit 0
+    fi
+    sleep 20
+  done
+}
 
 case "${1:-}" in
-  onbatt-shutdown)
-    log "on battery for ${ONBATT_SHUTDOWN_AFTER}s: asking upsmon for a forced shutdown"
-    /lib/nut/upsmon -c fsd
+  onbatt)
+    log "mains lost, on battery: shutdown at ${CHARGE_LOW}% charge unless mains returns"
+    setsid "$0" watch </dev/null >/dev/null 2>&1 &
     ;;
-  onbatt)   log "mains lost, on battery; shutdown in ${ONBATT_SHUTDOWN_AFTER}s unless mains returns" ;;
-  online)   log "mains is back; shutdown timer cancelled" ;;
-  lowbatt)  log "battery low: upsmon shuts down now" ;;
-  fsd)      log "forced shutdown flag set" ;;
-  commbad)  log "lost contact with the UPS driver" ;;
-  commok)   log "contact with the UPS driver restored" ;;
-  nocomm)   log "UPS unreachable for a long time" ;;
-  shutdown) log "system shutdown in progress" ;;
-  replbatt) log "UPS reports the battery needs replacing" ;;
-  *)        log "event: ${1:-none}" ;;
+  watch)   watch_charge ;;
+  online)  log "mains is back" ;;
+  lowbatt) log "UPS reports low battery: upsmon shuts down now" ;;
+  commbad) log "lost contact with the UPS" ;;
+  commok)  log "contact with the UPS restored" ;;
+  *)       log "event: ${1:-none}" ;;
 esac
+exit 0

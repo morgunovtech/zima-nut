@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.0 — 2026-12-06
+
+- Dropped the Docker container: ZimaOS 1.8.0 already runs NUT 2.8.4 for this UPS (USB `0665:5161`, `nutdrv_qx`), and a container cannot claim the USB device the host's driver holds. `Dockerfile`, `entrypoint.sh`, `probe.sh`, `start.sh` and `host-poweroff.sh` are gone.
+- `install.sh` plugs into ZimaOS's NUT: upsd user `zimanut`, `SHUTDOWNCMD` → `poweroff.sh`, `CMDSCRIPT` → `upssched-cmd.sh`, originals kept in `backup/`; `--check` and `--uninstall`.
+- Shutdown at `CHARGE_LOW` % on battery (default 30) instead of ZimaOS's fixed 5 minutes; LB still shuts down earlier.
+- `poweroff.sh` sends `shutdown.return` before `poweroff`. ZimaOS's own `nutshutdown` hook never does: it runs after the `/etc` overlay holding the UPS config is unmounted.
+- `ship.sh` copies to `/tmp` on the Zima (the home folder `/DATA` is root's).
+- Tested on the hardware: the forced shutdown, the outlets cut ~2 min later, the router and the Zima booting by themselves when mains returned.
+
 ## 0.1.0 — 2026-12-06
 
 - NUT 2.8.1 in Docker for the Hikvision DS-UPS2000 (Richcomm bridge, USB `0925:1234`) on ZimaOS: `nutdrv_qx` with the `armac` subdriver, `upsd`, `upsmon`.
