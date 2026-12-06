@@ -17,6 +17,10 @@ UNIT_DIR=/etc/systemd/system
 cd "$DIR" || exit 1
 [ "$(id -u)" = 0 ] || { echo "run as root (sudo -i)"; exit 1; }
 
+# The value of a upsmon.conf directive, without any comment after it (fields split on blanks).
+notifycmd()  { awk '$1 == "NOTIFYCMD" { print $2; exit }' /etc/upsmon.conf; }
+notifyflag() { awk -v ev="$1" '$1 == "NOTIFYFLAG" && $2 == ev { print $3; exit }' /etc/upsmon.conf; }
+
 check() {
   local bad=0
   ok()   { echo "  ok    $*"; }
@@ -26,9 +30,16 @@ check() {
   : "${CHARGE_LOW:=30}" "${DRY_RUN:=1}" "${ONBATT_MAX_MIN:=20}"
   grep -q '^\[zimanut\]' /etc/upsd.users && ok "user zimanut in /etc/upsd.users" || fail "no user zimanut in /etc/upsd.users"
   grep -q "^SHUTDOWNCMD \"$DIR/poweroff.sh\"" /etc/upsmon.conf && ok "SHUTDOWNCMD is poweroff.sh" || fail "SHUTDOWNCMD is not $DIR/poweroff.sh"
-  grep -Eq '^NOTIFYCMD[[:space:]].*upssched' /etc/upsmon.conf && ok "NOTIFYCMD is upssched" || fail "NOTIFYCMD in /etc/upsmon.conf is not upssched"
+  case "$(notifycmd)" in
+    *upssched*) ok "NOTIFYCMD is upssched" ;;
+    *) fail "NOTIFYCMD in /etc/upsmon.conf is not upssched" ;;
+  esac
   for ev in ONBATT ONLINE; do
-    grep -Eq "^NOTIFYFLAG[[:space:]]+${ev}[[:space:]].*EXEC" /etc/upsmon.conf && ok "upsmon passes $ev to upssched" || fail "no NOTIFYFLAG $ev with EXEC in /etc/upsmon.conf"
+    case "+$(notifyflag "$ev")+" in
+      *+IGNORE+*) fail "NOTIFYFLAG $ev is IGNORE in /etc/upsmon.conf" ;;
+      *+EXEC+*) ok "upsmon passes $ev to upssched" ;;
+      *) fail "no NOTIFYFLAG $ev with EXEC in /etc/upsmon.conf" ;;
+    esac
   done
   grep -q "^CMDSCRIPT $DIR/upssched-cmd.sh" /etc/upssched.conf && ok "CMDSCRIPT is upssched-cmd.sh" || fail "CMDSCRIPT is not $DIR/upssched-cmd.sh"
   grep -q '^AT ONBATT \* EXECUTE onbatt' /etc/upssched.conf && ok "ONBATT starts the charge watcher" || fail "no ONBATT rule in /etc/upssched.conf"
@@ -74,7 +85,8 @@ do_install() {
     cp -p /etc/ups.conf ups.conf.good
   elif [ -f ups.conf.good ] && ! cmp -s ups.conf.good /etc/ups.conf; then
     # The replaced file stays here, so a change made on purpose is not lost.
-    cp -p /etc/ups.conf ups.conf.replaced
+    cp -p /etc/ups.conf ups.conf.replaced ||
+      { echo "could not keep the current /etc/ups.conf: left it as it is"; return 1; }
     cp -p ups.conf.good /etc/ups.conf && echo "put back /etc/ups.conf that worked; the one it replaced is in $DIR/ups.conf.replaced"
     systemctl restart nut-driver@ups
     sleep 5
@@ -114,20 +126,25 @@ do_install() {
 
   sed -i "s|^SHUTDOWNCMD .*|SHUTDOWNCMD \"$DIR/poweroff.sh\"|" /etc/upsmon.conf
   # upsmon must hand ONBATT and ONLINE to upssched, or the charge watcher never starts.
-  if ! grep -Eq '^NOTIFYCMD[[:space:]].*upssched' /etc/upsmon.conf; then
-    local upssched
-    upssched="$(command -v upssched || echo /usr/sbin/upssched)"
-    sed -Ei '/^NOTIFYCMD[[:space:]]/d' /etc/upsmon.conf
-    echo "NOTIFYCMD $upssched" >>/etc/upsmon.conf
-  fi
+  case "$(notifycmd)" in
+    *upssched*) ;;
+    *) { awk '$1 != "NOTIFYCMD"' /etc/upsmon.conf
+         echo "NOTIFYCMD $(command -v upssched || echo /usr/sbin/upssched)"; } >/etc/upsmon.conf.new &&
+         cat /etc/upsmon.conf.new >/etc/upsmon.conf && rm -f /etc/upsmon.conf.new ;;
+  esac
   for ev in ONBATT ONLINE; do
-    # ZimaOS separates the fields with a tab.
-    if grep -Eq "^NOTIFYFLAG[[:space:]]+${ev}[[:space:]]" /etc/upsmon.conf; then
-      grep -Eq "^NOTIFYFLAG[[:space:]]+${ev}[[:space:]].*EXEC" /etc/upsmon.conf ||
-        sed -Ei "s/^NOTIFYFLAG[[:space:]]+${ev}[[:space:]].*/&+EXEC/" /etc/upsmon.conf
-    else
-      echo "NOTIFYFLAG $ev SYSLOG+WALL+EXEC" >>/etc/upsmon.conf
-    fi
+    # Keep the flags already there (SYSLOG, WALL), drop IGNORE, add EXEC. ZimaOS separates the
+    # fields with a tab, and a comment may follow: the line is written anew.
+    local flags
+    flags="$(notifyflag "$ev" | awk -F+ '{ for (i = 1; i <= NF; i++) if ($i != "" && $i != "IGNORE" && $i != "EXEC") o = o $i "+" } END { print o "EXEC" }')"
+    case "+$(notifyflag "$ev")+" in
+      *+IGNORE+*) ;;
+      *+EXEC+*) continue ;;
+    esac
+    # cat > keeps the file's owner and mode.
+    { awk -v ev="$ev" '!($1 == "NOTIFYFLAG" && $2 == ev)' /etc/upsmon.conf
+      printf 'NOTIFYFLAG %s\t%s\n' "$ev" "$flags"; } >/etc/upsmon.conf.new &&
+      cat /etc/upsmon.conf.new >/etc/upsmon.conf && rm -f /etc/upsmon.conf.new
   done
 
   # Written whole, then moved: a half-written file could keep CMDSCRIPT but lose the ONBATT rule.

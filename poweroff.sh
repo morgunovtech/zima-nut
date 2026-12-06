@@ -31,14 +31,29 @@ if [ "${1:-}" = --check ]; then
   exit 1
 fi
 
-# Mains came back while upsmon was deciding: reboot instead. This UPS (Megatec, firmware V3.65)
-# cuts its outlets even when mains returns before UPS_OFFDELAY runs out, and then keeps them off
-# until someone presses its button, so shutdown.return must only go out while still on battery.
-st="$(upsc "$UPS" ups.status 2>/dev/null)"
-case " $st " in
-  *" OL "*) log "mains is back (status $st): rebooting instead of powering off, no UPS command"
-    exec /usr/sbin/reboot ;;
-esac
+# shutdown.return goes out only while the UPS confirms it is on battery. This UPS (Megatec,
+# firmware V3.65) cuts its outlets even when mains returns before UPS_OFFDELAY runs out, and then
+# keeps them off until someone presses its button.
+#   OL: mains came back while upsmon was deciding: reboot, no UPS command.
+#   unknown: upsd cannot read the UPS, so a command would not get through either: power off and
+#     leave the UPS alone (the Zima then stays off until its power is cycled).
+status() {
+  for _ in 1 2 3; do
+    st="$(upsc "$UPS" ups.status 2>/dev/null)" && [ -n "$st" ] && { echo "$st"; return; }
+    sleep 2
+  done
+}
+on_battery_or_leave() {
+  st="$(status)"
+  case " $st " in
+    *" OB "*) return 0 ;;
+    *" OL "*) log "mains is back (status $st): rebooting instead of powering off, no UPS command"
+      exec /usr/sbin/reboot ;;
+    *) log "cannot read the UPS status: powering off without a UPS command, the Zima will NOT boot by itself"
+      exec /usr/sbin/poweroff ;;
+  esac
+}
+on_battery_or_leave
 
 # Power off whatever happens below: a failed UPS command must not keep the Zima running on battery.
 if set_delays; then
@@ -47,6 +62,7 @@ else
   log "could not set the UPS delays: sending shutdown.return with the driver's own delays"
   when="after the driver's own delay and power them again when mains returns"
 fi
+on_battery_or_leave # mains may have come back while the delays were set
 if upscmd -u zimanut -p "$PW" -w "$UPS" shutdown.return >/dev/null 2>&1; then
   log "UPS will cut its outlets $when"
 else

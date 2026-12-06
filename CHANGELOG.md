@@ -12,6 +12,9 @@
 - The self-check keeps the `/etc/ups.conf` that worked and puts it back if the UPS stops answering after the file changed.
 - `install.sh` adds settings missing from an older `settings.env`, backs up all originals or none, and writes `/etc/upsd.users` with owner-only permissions from the start.
 - `install.sh` makes sure upsmon hands `ONBATT` and `ONLINE` to upssched (`NOTIFYCMD`, `NOTIFYFLAG … EXEC`), and `--check` fails without them or without the `ONBATT` rule; `/etc/upssched.conf` is written whole, then moved into place.
+- `poweroff.sh` sends `shutdown.return` only when the UPS confirms `OB`, checked again right before the command; with no status at all it powers off without a UPS command.
+- `install.sh` reads `NOTIFYFLAG`/`NOTIFYCMD` by field, so a trailing comment or `IGNORE` no longer passes the check; it rewrites such a line with `EXEC` and the flags that were there.
+- The charge watcher retries when upsmon does not take the forced shutdown, waits for the lock instead of giving up, and the outage start is written atomically.
 - The time backstop counts from the start of the current outage, not from when the watcher started: mains coming back and going again between two polls starts the count anew.
 - `--uninstall` waits for a running self-check and stops it from installing again; a `/etc/ups.conf` the self-check replaced is kept in `ups.conf.replaced`.
 - Found on the hardware: when mains returns between `shutdown.return` and the cut, the DS-UPS2000 still cuts its outlets and keeps them off until its button is pressed (with `ups.delay.start` 180 and 0 alike). `poweroff.sh` now reboots instead when mains is already back, and `UPS_OFFDELAY` defaults to 60 s instead of 120, which shortens that window.

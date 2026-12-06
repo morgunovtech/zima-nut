@@ -17,7 +17,9 @@ shut_down() {
     log "DRY_RUN=1: $1, would ask upsmon for a forced shutdown"
   else
     log "$1: asking upsmon for a forced shutdown"
-    /usr/sbin/upsmon -c fsd
+    /usr/sbin/upsmon -c fsd && exit 0
+    log "upsmon did not take the forced shutdown: trying again in 20 s"
+    return
   fi
   exit 0
 }
@@ -26,7 +28,9 @@ shut_down() {
 # under load; ONBATT_MAX_MIN is the backstop that does not depend on it.
 watch_charge() {
   exec 9>/run/zima-nut-watch.lock
-  flock -n 9 || exit 0 # one watcher at a time
+  # One watcher at a time. Wait rather than give up: the one holding the lock may have just seen
+  # mains back and be about to exit while a new outage begins.
+  flock -w 60 9 || exit 0
   local own_start started
   own_start=$(date +%s)
   while :; do
@@ -54,7 +58,7 @@ watch_charge() {
 
 case "${1:-}" in
   onbatt)
-    date +%s >"$OUTAGE"
+    date +%s >"$OUTAGE.tmp" && mv -f "$OUTAGE.tmp" "$OUTAGE" # never seen half-written
     log "mains lost, on battery: shutdown at ${CHARGE_LOW}% charge or after ${ONBATT_MAX_MIN} min unless mains returns"
     setsid "$0" watch </dev/null >/dev/null 2>&1 &
     ;;
