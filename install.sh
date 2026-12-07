@@ -10,12 +10,21 @@
 #   ./install.sh --heal       --check; if it fails, install again and check again. Reports the
 #                             result to HC_PING_URL (healthchecks.io) when settings.env sets it
 #   ./install.sh --uninstall  puts the original files back and removes the timer
+# The ZimaOS module (zima-nut.raw, installed with zpkg) carries these files read-only in
+# /usr/share/zima-nut; its zima-nut.service runs "install.sh --deploy" from there, which copies them
+# here and installs. Everything runs from here either way, so removing the module leaves a working
+# setup; --heal copies a newer version from the module when there is one.
 set -u
 DIR=/DATA/AppData/zima-nut
+MODULE_DIR=/usr/share/zima-nut
+MODULE_RELEASE=/usr/lib/extension-release.d/extension-release.zima-nut
+PAYLOAD="install.sh poweroff.sh upssched-cmd.sh settings.example.env"
 FILES="/etc/upsd.users /etc/upsmon.conf /etc/upssched.conf"
 UNIT_DIR=/etc/systemd/system
-cd "$DIR" || exit 1
+SELF_DIR="$(cd "$(dirname "$0")" && pwd -P)"
 [ "$(id -u)" = 0 ] || { echo "run as root (sudo -i)"; exit 1; }
+[ "${1:-}" != --deploy ] || [ -d "$DIR" ] || mkdir -m 0755 "$DIR" || exit 1
+cd "$DIR" || exit 1
 
 # The value of a upsmon.conf directive, without any comment after it (fields split on blanks).
 notifycmd()  { awk '$1 == "NOTIFYCMD" { print $2; exit }' /etc/upsmon.conf; }
@@ -197,13 +206,68 @@ EOF
   check
 }
 
+# Copies the files of $1 into $DIR where they differ, each through a temporary file moved into
+# place, so a script that is running keeps its old copy. CHANGED=1 if any file was copied.
+copy_payload() {
+  local f mode
+  CHANGED=0
+  for f in $PAYLOAD; do
+    cmp -s "$1/$f" "$DIR/$f" && continue
+    case "$f" in *.sh) mode=0755 ;; *) mode=0644 ;; esac
+    if ! { cp "$1/$f" "$DIR/.$f.new" && chmod "$mode" "$DIR/.$f.new" && mv -f "$DIR/.$f.new" "$DIR/$f"; }; then
+      rm -f "$DIR/.$f.new"
+      echo "could not copy $f from $1 to $DIR"
+      return 1
+    fi
+    CHANGED=1
+  done
+}
+
+# The version of the zima-nut module merged into /usr, empty without one.
+module_version() { sed -n 's/^SYSEXT_VERSION_ID=//p' "$MODULE_RELEASE" 2>/dev/null; }
+
+# zima-nut.service of the module runs this. A new version, a first install or one after
+# --uninstall installs in full; the same version again only heals.
+deploy() {
+  [ "$SELF_DIR" != "$(pwd -P)" ] || { echo "--deploy copies from the module's $MODULE_DIR, not from $DIR"; return 2; }
+  copy_payload "$SELF_DIR" || return 1
+  # The module version these scripts came from: --heal copies again only when it changes, so a
+  # newer version shipped by hand is not replaced by the module's older one.
+  module_version >module.version
+  [ "$CHANGED" = 0 ] || echo "copied the scripts of zima-nut $(cat module.version) to $DIR"
+  if [ "$CHANGED" = 1 ] || [ ! -d backup ] || [ -f uninstalled ]; then
+    exec "$DIR/install.sh"
+  fi
+  exec "$DIR/install.sh" --heal
+}
+
+# $1: --updated when the scripts were just replaced by a newer version: install it in full.
 heal() {
   local out rc
   # A self-check that was waiting for --uninstall to finish must not install everything again.
   [ ! -f uninstalled ] || { echo "uninstalled: nothing to heal"; return 0; }
+  # Another version of the module than the one deployed last, whose service did not run.
+  local modver
+  modver="$(module_version)"
+  if [ "${1:-}" != --updated ] && [ -n "$modver" ] && [ "$modver" != "$(cat module.version 2>/dev/null)" ]; then
+    if copy_payload "$MODULE_DIR"; then
+      echo "$modver" >module.version
+    else
+      logger -t zima-nut "could not copy the scripts from the zima-nut module"
+    fi
+    if [ "${CHANGED:-0}" = 1 ]; then
+      logger -t zima-nut "the zima-nut module has a new version: installing it"
+      exec "$DIR/install.sh" --heal --updated
+    fi
+  fi
   out="$(check 2>&1)"
   rc=$?
-  if [ $rc -ne 0 ]; then
+  if [ "${1:-}" = --updated ]; then
+    out="$out
+--- installing the new version:
+$(do_install 2>&1)"
+    rc=$?
+  elif [ $rc -ne 0 ]; then
     logger -t zima-nut "self-check failed, installing again"
     out="$out
 --- installing again:
@@ -227,7 +291,8 @@ flock 8
 
 case "${1:-}" in
   --check) check; exit $? ;;
-  --heal) heal; exit $? ;;
+  --heal) heal "${2:-}"; exit $? ;;
+  --deploy) deploy; exit $? ;;
   --uninstall)
     [ -d backup ] || { echo "no backup/ here, nothing to restore"; exit 1; }
     touch uninstalled # a self-check started before the timer went stops here
@@ -245,5 +310,5 @@ case "${1:-}" in
     [ ! -f ups.conf.replaced ] || echo "note: a self-check once replaced /etc/ups.conf; the replaced file is $DIR/ups.conf.replaced"
     exit 0 ;;
   "") do_install; exit $? ;;
-  *) echo "usage: $0 [--check|--heal|--uninstall]"; exit 2 ;;
+  *) echo "usage: $0 [--check|--heal|--uninstall|--deploy]"; exit 2 ;;
 esac

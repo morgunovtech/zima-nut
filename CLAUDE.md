@@ -85,6 +85,9 @@ The install, the tests and the upkeep are `README.md` (English, the public one) 
   - sets `ups.delay.shutdown` and `ups.delay.start` and reads them back;
   - only on a confirmed `OB` (read at the start and again right before) sends `shutdown.return`, then `exec poweroff` whatever happened; on `OL` reboots with no UPS command, and with the status unreadable powers off with no UPS command;
   - `--check` only sets and reads the delays.
+- The ZimaOS module, `zima-nut.raw` (`build.sh`, Linux with squashfs-tools): a systemd-sysext image with the four files in `/usr/share/zima-nut`, `module/zima-nut.service` and `module/zima-nut.json`. zpkg starts the service, which runs `install.sh --deploy`: copy the files to `/DATA/AppData/zima-nut`, install from there. `/etc` never points into `/usr`, so the setup outlives the module. `--heal` copies a module version other than the one in `module.version`.
+  - zpkg takes the image only as `<name>.raw` with `extension-release.<name>` inside and needs `usr/share/casaos/modules/<name>.json`; a Mod-Store `repo` entry downloads `releases/latest/download/<name>.raw`. Name, asset and Mod-Store entry are all `zima-nut`.
+  - Units inside a sysext do not start at boot on ZimaOS: boot is `zima-nut-check.timer` in `/etc`.
 - `ship.sh`, on the Mac: `./ship.sh <user>@<zima-address>` packs the four files and copies the archive to `/tmp/zima-nut/zima-nut.tar.gz` on the Zima. The host is an argument so that the public repo carries no default.
 - Everything logs with tag `zima-nut`: `journalctl -t zima-nut`.
 
@@ -99,4 +102,4 @@ The install, the tests and the upkeep are `README.md` (English, the public one) 
 
 ## Release
 
-CI runs gitleaks and shellcheck. `land` does not know this repo and branch protection needs a public repo, so merge by hand with `gh pr merge --squash` after green CI and the CodeRabbit review, then tag `vX.Y.Z`. There is no deploy pipeline: the Zima runs whatever was last shipped and installed there (README steps 1–2), so a merged change is not live until it is installed. Record each change in `CHANGELOG.md` (`## x.y.z — YYYY-MM-DD`).
+CI runs gitleaks and shellcheck. `land` does not know this repo and branch protection needs a public repo, so merge by hand with `gh pr merge --squash` after green CI and the CodeRabbit review, then tag `vX.Y.Z`: the tag must equal the top version of `CHANGELOG.md`, and `module.yml` builds `zima-nut.raw` and attaches it to that release (creating the release if there is none). There is no deploy pipeline: the Zima runs whatever was last shipped and installed there (README steps 1–2), so a merged change is not live until it is installed. Record each change in `CHANGELOG.md` (`## x.y.z — YYYY-MM-DD`).

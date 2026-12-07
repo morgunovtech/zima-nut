@@ -4,7 +4,7 @@
 
 **Лицензия:** [MIT](LICENSE) · **English:** [README.md](README.md)
 
-Проект не ставит свой NUT. ZimaOS уже запускает NUT для USB-ИБП, а zima-nut добавляет к нему три скрипта в `/DATA/AppData/zima-nut`.
+Проект не ставит свой NUT. ZimaOS уже запускает NUT для USB-ИБП, а zima-nut добавляет к нему три скрипта в `/DATA/AppData/zima-nut`. Ставится модулем ZimaOS через `zpkg` или вручную.
 
 - **Проверено:** ИБП **Hikvision DS-UPS2000** (USB `0665:5161`, протокол Megatec, `nutdrv_qx`), ZimaOS 1.8.0, NUT 2.8.4.
 - **Другие ИБП:** должны работать, если их драйвер умеет `shutdown.return`. Не проверено.
@@ -62,15 +62,28 @@
 > [!WARNING]
 > Перед любой проверкой, где выдёргивается вилка ИБП, отключи внешние диски. Пропажа питания уже убила старый внешний HDD.
 
-1. **Скопировать файлы.** На Mac:
+1. **Установить.** Любым из двух способов скрипты оказываются в `/DATA/AppData/zima-nut` и работают оттуда.
+
+   **Модулем ZimaOS** (`zpkg`). На Зиме (`ssh user@адрес-зимы`):
+
+   ```sh
+   sudo -i
+   curl -fL -o /tmp/zima-nut.raw https://github.com/morgunovtech/zima-nut/releases/latest/download/zima-nut.raw
+   zpkg install /tmp/zima-nut.raw
+   ```
+
+   - Файл должен называться `zima-nut.raw`: под другим именем zpkg образ не примет.
+   - zpkg запускает `zima-nut.service`. Он копирует скрипты из модуля в `/DATA/AppData/zima-nut` и запускает там `install.sh`.
+   - После перезагрузки настройку держит таймер самопроверки. Сервису модуля запускаться снова не нужно.
+   - Новая версия: скачать так же, затем `zpkg remove zima-nut && zpkg install /tmp/zima-nut.raw`. `settings.env` и пароль сохраняются.
+
+   **Вручную, без zpkg.** На Mac, в этом репозитории:
 
    ```sh
    ./ship.sh user@адрес-зимы
    ```
 
-   Спросит пароль ZimaOS и закончит строкой `copied to user@адрес-зимы:/tmp/zima-nut/zima-nut.tar.gz`.
-
-2. **Установить.** На Зиме (`ssh user@адрес-зимы`):
+   Закончит строкой `copied to user@адрес-зимы:/tmp/zima-nut/zima-nut.tar.gz`. Потом на Зиме:
 
    ```sh
    sudo -i
@@ -78,7 +91,14 @@
    tar xzf /tmp/zima-nut/zima-nut.tar.gz && chown root:root ./* && ./install.sh
    ```
 
-   Все строки проверки `ok`. Последняя: `note DRY_RUN=1: at 30% it only logs`.
+2. **Проверить.**
+
+   ```sh
+   cd /DATA/AppData/zima-nut
+   ./install.sh --check
+   ```
+
+   Все строки `ok`. Последняя: `note DRY_RUN=1: at 30% it only logs`. Первая установка сама Зиму не выключает, пока не поставишь `DRY_RUN=0`.
 
 3. **Пробная авария.** Здесь скрипт только пишет в журнал. Проверь, что `DRY_RUN=1` (переустановка сохраняет старый `settings.env`), и поставь порог 100 %, чтобы он сработал сразу:
 
@@ -136,7 +156,7 @@ sudo -i
 - Если `HC_PING_URL` задан, таймер запускает эту проверку каждый день и сам чинит то, что может.
 - Если запускаешь вручную и видишь строки `FAIL`, запусти `/DATA/AppData/zima-nut/install.sh` ещё раз. `settings.env` и пароль при этом не меняются.
 - Журнал: `journalctl -t zima-nut`.
-- Вернуть всё как было: `/DATA/AppData/zima-nut/install.sh --uninstall`.
+- Вернуть всё как было: `/DATA/AppData/zima-nut/install.sh --uninstall`, а если ставили модулем, затем `zpkg remove zima-nut`. Одно удаление модуля на Зиме ничего не меняет: скрипты работают из `/DATA/AppData/zima-nut` и продолжают работать.
 
 ## Настройки (`settings.env`)
 
@@ -157,6 +177,8 @@ upsd в ZimaOS слушает все адреса, порт 3493, и zima-nut э
 
 | Что | Где | Как убрать |
 |---|---|---|
-| Скрипты, `settings.env`, `upsd.pw`, `ups.conf.good`, `backup/` (и `ups.conf.replaced`, если самопроверка когда-то заменила `/etc/ups.conf`) | Зима, `/DATA/AppData/zima-nut` | Сначала `install.sh --uninstall`, потом `rm -rf /DATA/AppData/zima-nut`. |
+| Скрипты, `settings.env`, `upsd.pw`, `ups.conf.good`, `backup/`, `module.version` (и `ups.conf.replaced`, если самопроверка когда-то заменила `/etc/ups.conf`) | Зима, `/DATA/AppData/zima-nut` | Сначала `install.sh --uninstall`, потом `rm -rf /DATA/AppData/zima-nut`. |
+| Модуль `zima-nut` (скрипты в `/usr/share/zima-nut`, `zima-nut.service`), если ставили через zpkg | Зима, подключён в `/usr` | После `install.sh --uninstall`: `zpkg remove zima-nut`. |
+| `zima-nut.raw` | Файлы каждого релиза на GitHub, собирает `.github/workflows/module.yml` | Удалить файл из релиза. |
 | Пользователь `zimanut`, `SHUTDOWNCMD`, `CMDSCRIPT`, таймер самопроверки | Зима, `/etc` | `install.sh --uninstall` |
 | Самопроверка | Аккаунт владельца на healthchecks.io | Удалить проверку там. |

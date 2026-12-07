@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.0 — 2026-12-07
+
+- ZimaOS module: `zima-nut.raw`, a systemd-sysext image for `zpkg install`, attached to every release by CI (`build.sh`, `.github/workflows/module.yml`). It carries the scripts read-only in `/usr/share/zima-nut`; its `zima-nut.service`, which zpkg starts, runs `install.sh --deploy`: copies them to `/DATA/AppData/zima-nut` and installs from there, so removing the module leaves a working setup. One image for amd64 and arm64, the same bytes from the same commit.
+- `install.sh --deploy` installs in full on a new version, a first install or one after `--uninstall`, and only heals otherwise. `--heal` copies the scripts of a module version other than the one deployed last (`module.version`), so a version shipped by hand is not replaced by an older module.
+- README: install with zpkg; the copy with `ship.sh` stays for those who do not use it.
+
 ## 0.2.1 — 2026-12-07
 
 - README: the Security section no longer describes a ZimaOS weakness that is now reported to IceWhale privately; it keeps the advice to keep port 3493 inside the home network.
