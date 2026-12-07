@@ -12,15 +12,16 @@ Three scripts that plug into the NUT that **ZimaOS** already runs on the owner's
 
 The install, the tests and the upkeep are `README.md` (English, the public one) and its Russian twin `README.ru.md`: change both together. What changed and when is `CHANGELOG.md`. The repo is public (MIT); it is deliberately not in `~/PROJECTS.md` or `projects.json` (the owner: too small).
 
-## Current state (2026-12-06)
+## Current state (2026-12-07)
 
 - ZimaOS 1.8.1: the update from 1.8.0 kept the setup (`--check` all ok right after the boot), and `zima-nut-check.service` repaired a `SHUTDOWNCMD` broken on purpose.
-- Installed on the Zima in `/DATA/AppData/zima-nut`, `DRY_RUN=0`, `CHARGE_LOW=30`, `UPS_OFFDELAY=60`. `./install.sh --check` is all ok.
+- Installed on the Zima as the zpkg module `zima-nut` 0.3.0 (scripts in `/DATA/AppData/zima-nut`), `DRY_RUN=0`, `CHARGE_LOW=30`, `UPS_OFFDELAY=60`. `./install.sh --check` is all ok.
 - The self-check timer reports to a healthchecks.io check of the owner's (`HC_PING_URL` in `settings.env` on the Zima only).
-- The Zima's address and user: `~/ClaudeContext/zima-nut.md` (outside git: the repo is public). Root: `sudo -i`, same password.
+- The Zima's address and user: `~/ClaudeContext/zima-nut.md` (outside git: the repo is public).
 - Verified on the hardware:
   - the FSD, the `shutdown.return` and the outlets going off about 2 min later;
-  - the router and the Zima booting by themselves when mains came back.
+  - the router and the Zima booting by themselves when mains came back;
+  - 0.3.0 on 2026-12-07: `zpkg install` over a hand install (zpkg starts `zima-nut.service`, which deploys), `--heal` taking a new module version, a reboot (module merged, `--check` all ok), `--uninstall` + `zpkg remove` giving back the ZimaOS files, `zpkg install` again after that.
 - Not verified yet:
   - a real discharge down to 30 %;
   - the reboot in `poweroff.sh` when mains is back by the time the shutdown starts.
@@ -49,7 +50,8 @@ The install, the tests and the upkeep are `README.md` (English, the public one) 
 - **Never ask for a password in chat**, and never put one in a command (`sshpass`, `sudo -S`, `echo … |`).
 - **Avoid sshd's penalties.** OpenSSH 10.2 penalises a source that opens connections without logging in or aborts a login. You then get "Not allowed at this time" or "Connection reset". Do not probe port 22 with `nc` or `ssh -o BatchMode`; after a penalty, wait 1–2 min.
 - **SSH is by key only** (passwords are off since 2026-12-06). Anything that does not need root runs straight from the Bash tool: `ssh <user>@<zima-address> '<command>'` (both in `~/ClaudeContext/zima-nut.md`).
-- **Root goes through tmux.** `sudo -i` still asks for the password, and the Bash tool has no TTY.
+- **Root is `sudo -n` over that SSH**, no tmux: the owner gave the SSH user passwordless sudo on 2026-12-07 (a file in `/etc/sudoers.d`, in the `/etc` overlay; its name is in `~/ClaudeContext/zima-nut.md`). Example: `ssh <user>@<zima-address> 'sudo -n /DATA/AppData/zima-nut/install.sh --check'`. `/tmp` is a tmpfs: a file copied there is gone after a reboot.
+- **If `sudo -n` asks for a password** (a ZimaOS update dropped the file), fall back to tmux, the Bash tool has no TTY:
   1. Ask the owner to open a separate Terminal window and run:
      - `tmux new -s zima`
      - `ssh <user>@<zima-address>` (no password: the key)
