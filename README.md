@@ -69,14 +69,17 @@ The first run saves the original files to `/DATA/AppData/zima-nut/backup/`.
 
    ```sh
    sudo -i
-   curl -fL -o /tmp/zima-nut.raw https://github.com/morgunovtech/zima-nut/releases/latest/download/zima-nut.raw
-   zpkg install /tmp/zima-nut.raw
+   d=$(mktemp -d) && cd "$d" &&
+     curl -fLO https://github.com/morgunovtech/zima-nut/releases/latest/download/zima-nut.raw &&
+     curl -fLO https://github.com/morgunovtech/zima-nut/releases/latest/download/zima-nut.raw.sha256 &&
+     sha256sum -c zima-nut.raw.sha256 && zpkg install "$d/zima-nut.raw"
    ```
 
    - The file must be called `zima-nut.raw`: zpkg refuses an image under any other name.
    - zpkg starts `zima-nut.service`. It copies the scripts from the module to `/DATA/AppData/zima-nut` and runs `install.sh` there.
    - After a reboot the self-check timer keeps the setup in place. The module's service does not need to run again.
-   - A new version: download it the same way, then `zpkg remove zima-nut && zpkg install /tmp/zima-nut.raw`. `settings.env` and the password stay.
+   - The image is checked against its `.sha256` before zpkg gets it, in a folder only root can write to.
+   - A new version: the same lines with `zpkg remove zima-nut &&` before `zpkg install`. `settings.env` and the password stay.
 
    **By hand, without zpkg.** On the Mac, in this repo:
 
@@ -88,9 +91,10 @@ The first run saves the original files to `/DATA/AppData/zima-nut/backup/`.
 
    ```sh
    sudo -i
-   mkdir -p /DATA/AppData/zima-nut && cd /DATA/AppData/zima-nut
-   tar xzf /tmp/zima-nut/zima-nut.tar.gz && chown root:root ./* && ./install.sh
+   d=$(mktemp -d) && tar xzf /tmp/zima-nut/zima-nut.tar.gz -C "$d" && "$d/install.sh" --deploy
    ```
+
+   `--deploy` copies the scripts to `/DATA/AppData/zima-nut` while holding the self-check's lock, then installs from there.
 
 2. **Check.**
 

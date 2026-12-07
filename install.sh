@@ -225,10 +225,11 @@ copy_payload() {
 # True if version $1 is newer than $2; an empty $2 (an install from before 0.3.0) is older than any.
 newer() { [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$2" "$1" | sort -V | tail -n 1)" = "$1" ]; }
 
-# zima-nut.service of the module runs this. A new version, a first install or one after
-# --uninstall installs in full; the same version again only heals.
+# Copies the scripts from where this copy of install.sh is (the module's $MODULE_DIR, run by its
+# zima-nut.service, or an unpacked ship.sh archive) under the lock, then installs from $DIR. A new
+# version, a first install or one after --uninstall installs in full; the same version only heals.
 deploy() {
-  [ "$SELF_DIR" != "$(pwd -P)" ] || { echo "--deploy copies from the module's $MODULE_DIR, not from $DIR"; return 2; }
+  [ "$SELF_DIR" != "$(pwd -P)" ] || { echo "--deploy copies into $DIR from another folder: $MODULE_DIR or an unpacked archive"; return 2; }
   copy_payload "$SELF_DIR" || return 1
   [ "$CHANGED" = 0 ] || echo "copied the scripts of zima-nut $(cat VERSION) to $DIR"
   # The lock on fd 8 passes to the successor, so an --uninstall waiting for it runs after it.

@@ -69,14 +69,17 @@
 
    ```sh
    sudo -i
-   curl -fL -o /tmp/zima-nut.raw https://github.com/morgunovtech/zima-nut/releases/latest/download/zima-nut.raw
-   zpkg install /tmp/zima-nut.raw
+   d=$(mktemp -d) && cd "$d" &&
+     curl -fLO https://github.com/morgunovtech/zima-nut/releases/latest/download/zima-nut.raw &&
+     curl -fLO https://github.com/morgunovtech/zima-nut/releases/latest/download/zima-nut.raw.sha256 &&
+     sha256sum -c zima-nut.raw.sha256 && zpkg install "$d/zima-nut.raw"
    ```
 
    - Файл должен называться `zima-nut.raw`: под другим именем zpkg образ не примет.
    - zpkg запускает `zima-nut.service`. Он копирует скрипты из модуля в `/DATA/AppData/zima-nut` и запускает там `install.sh`.
    - После перезагрузки настройку держит таймер самопроверки. Сервису модуля запускаться снова не нужно.
-   - Новая версия: скачать так же, затем `zpkg remove zima-nut && zpkg install /tmp/zima-nut.raw`. `settings.env` и пароль сохраняются.
+   - Образ сверяется с `.sha256` до того, как его получит zpkg, в папке, куда пишет только root.
+   - Новая версия: те же строки, с `zpkg remove zima-nut &&` перед `zpkg install`. `settings.env` и пароль сохраняются.
 
    **Вручную, без zpkg.** На Mac, в этом репозитории:
 
@@ -88,9 +91,10 @@
 
    ```sh
    sudo -i
-   mkdir -p /DATA/AppData/zima-nut && cd /DATA/AppData/zima-nut
-   tar xzf /tmp/zima-nut/zima-nut.tar.gz && chown root:root ./* && ./install.sh
+   d=$(mktemp -d) && tar xzf /tmp/zima-nut/zima-nut.tar.gz -C "$d" && "$d/install.sh" --deploy
    ```
+
+   `--deploy` копирует скрипты в `/DATA/AppData/zima-nut`, держа ту же блокировку, что и самопроверка, и ставит оттуда.
 
 2. **Проверить.**
 
