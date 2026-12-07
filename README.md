@@ -151,10 +151,7 @@ sudo -i
 
 ## Security
 
-- upsd in ZimaOS listens on all addresses.
-- ZimaOS's `monuser` has the same default password on every install.
-
-So anyone who can reach port 3493 can make the Zima shut down. On a home network of your own devices that is a small risk, and zima-nut does not change it.
+upsd in ZimaOS listens on all addresses, port 3493, and zima-nut does not change that. Keep port 3493 inside your home network: do not forward it from the router.
 
 ## What this creates outside the repo
 
