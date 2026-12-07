@@ -187,3 +187,4 @@ upsd в ZimaOS слушает все адреса, порт 3493, и zima-nut э
 | `zima-nut.raw` | Файлы каждого релиза на GitHub, собирает `.github/workflows/module.yml` | Удалить файл из релиза. |
 | Пользователь `zimanut`, `SHUTDOWNCMD`, `CMDSCRIPT`, таймер самопроверки | Зима, `/etc` | `install.sh --uninstall` |
 | Самопроверка | Аккаунт владельца на healthchecks.io | Удалить проверку там. |
+| SonarQube Cloud: проект `morgunovtech_zima-nut2` (автоматический анализ, без конфига и токена в репо) и приложение GitHub на этом репозитории | sonarcloud.io; установка приложения на GitHub | Удалить проект на sonarcloud.io и убрать репозиторий из установки приложения. |
