@@ -187,3 +187,4 @@ upsd in ZimaOS listens on all addresses, port 3493, and zima-nut does not change
 | `zima-nut.raw` | The assets of each GitHub release, built by `.github/workflows/module.yml` | Delete the release asset. |
 | User `zimanut`, `SHUTDOWNCMD`, `CMDSCRIPT`, the self-check timer | The Zima, `/etc` | `install.sh --uninstall` |
 | The self-check | The owner's healthchecks.io account | Delete the check there. |
+| SonarQube Cloud: the project `morgunovtech_zima-nut2` (automatic analysis, no config or token in the repo) and the GitHub App on this repository | sonarcloud.io; the app's installation on GitHub | Delete the project on sonarcloud.io and remove the repository from the app's installation. |
