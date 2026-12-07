@@ -48,10 +48,11 @@ The install, the tests and the upkeep are `README.md` (English, the public one) 
 
 - **Never ask for a password in chat**, and never put one in a command (`sshpass`, `sudo -S`, `echo … |`).
 - **Avoid sshd's penalties.** OpenSSH 10.2 penalises a source that opens connections without logging in or aborts a login. You then get "Not allowed at this time" or "Connection reset". Do not probe port 22 with `nc` or `ssh -o BatchMode`; after a penalty, wait 1–2 min.
-- **Use tmux.** The Bash tool has no TTY, so password SSH and `sudo` cannot run directly.
+- **SSH is by key only** (passwords are off since 2026-12-06). Anything that does not need root runs straight from the Bash tool: `ssh <user>@<zima-address> '<command>'` (both in `~/ClaudeContext/zima-nut.md`).
+- **Root goes through tmux.** `sudo -i` still asks for the password, and the Bash tool has no TTY.
   1. Ask the owner to open a separate Terminal window and run:
      - `tmux new -s zima`
-     - `ssh <user>@<zima-address>` (password; both in `~/ClaudeContext/zima-nut.md`)
+     - `ssh <user>@<zima-address>` (no password: the key)
      - `sudo -i` (password)
      - `cd /DATA/AppData/zima-nut`
   2. Before sending `sudo -i` or any command, read the pane and check the prompt is the Zima's: a failed SSH login drops back to the Mac's shell.
@@ -94,9 +95,7 @@ The install, the tests and the upkeep are `README.md` (English, the public one) 
 - Every script sources `settings.env` under a `# shellcheck source=settings.example.env` line: CI runs `shellcheck -x`, and a new setting must be in the example.
 - In a test with `CHARGE_LOW=100` and `DRY_RUN=0` any mains loss shuts the Zima down at once. Always put `CHARGE_LOW=30` back and run `--check` (README step 5).
 - A ZimaOS update, or saving the UPS settings in the web UI, may rewrite `/etc/upsmon.conf` or `/etc/upssched.conf`. `./install.sh --check` shows it; `./install.sh` fixes it.
-- Not changed, the owner knows:
-  - ZimaOS's `monuser` has the same default password on every install;
-  - upsd listens on `0.0.0.0`, so a host on the LAN or tailnet could trigger an FSD.
+- Not changed, the owner knows: upsd listens on `0.0.0.0`. A weakness of ZimaOS's upsd setup is reported to IceWhale privately (2026-12-07); the repo is public, so do not describe it in any file here until IceWhale has fixed it.
 
 ## Release
 

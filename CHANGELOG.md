@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.1 — 2026-12-07
+
+- README: the Security section no longer describes a ZimaOS weakness that is now reported to IceWhale privately; it keeps the advice to keep port 3493 inside the home network.
+- CLAUDE.md: SSH to the Zima is by key only; root still goes through `sudo -i` in tmux.
+
 ## 0.2.0 — 2026-12-06
 
 - Dropped the Docker container: ZimaOS 1.8.0 already runs NUT 2.8.4 for this UPS (USB `0665:5161`, `nutdrv_qx`), and a container cannot claim the USB device the host's driver holds. `Dockerfile`, `entrypoint.sh`, `probe.sh`, `start.sh` and `host-poweroff.sh` are gone. Coming from 0.1.0: `docker rm -f zima-nut` before `install.sh`, so the old container does not hold the UPS.
