@@ -69,5 +69,10 @@ jobs:
           # A new release stays a draft until the image is in it: zpkg reads releases/latest.
           gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 ||
             gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "$GITHUB_REF_NAME" --notes-file notes.md
-          gh release upload "$GITHUB_REF_NAME" dist/zima-nut.raw dist/zima-nut.raw.sha256 --clobber
+          # Upload only what is missing, never --clobber: a rerun must not take the image away from a
+          # published release, and the build is reproducible, so an asset already there is the same.
+          have="$(gh release view "$GITHUB_REF_NAME" --json assets --jq '.assets[].name')"
+          for f in zima-nut.raw zima-nut.raw.sha256; do
+            printf '%s\n' "$have" | grep -qxF "$f" || gh release upload "$GITHUB_REF_NAME" "dist/$f"
+          done
           gh release edit "$GITHUB_REF_NAME" --draft=false
