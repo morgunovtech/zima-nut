@@ -10,12 +10,20 @@
 #   ./install.sh --heal       --check; if it fails, install again and check again. Reports the
 #                             result to HC_PING_URL (healthchecks.io) when settings.env sets it
 #   ./install.sh --uninstall  puts the original files back and removes the timer
+# The ZimaOS module (zima-nut.raw, installed with zpkg) carries these files read-only in
+# /usr/share/zima-nut; its zima-nut.service runs "install.sh --deploy" from there, which copies them
+# here and installs. Everything runs from here either way, so removing the module leaves a working
+# setup; --heal copies the module's version when it is newer than the one here (VERSION).
 set -u
 DIR=/DATA/AppData/zima-nut
+MODULE_DIR=/usr/share/zima-nut
+PAYLOAD="install.sh poweroff.sh upssched-cmd.sh settings.example.env VERSION"
 FILES="/etc/upsd.users /etc/upsmon.conf /etc/upssched.conf"
 UNIT_DIR=/etc/systemd/system
-cd "$DIR" || exit 1
+SELF_DIR="$(cd "$(dirname "$0")" && pwd -P)"
 [ "$(id -u)" = 0 ] || { echo "run as root (sudo -i)"; exit 1; }
+[ "${1:-}" != --deploy ] || [ -d "$DIR" ] || mkdir -m 0755 "$DIR" || exit 1
+cd "$DIR" || exit 1
 
 # The value of a upsmon.conf directive, without any comment after it (fields split on blanks).
 notifycmd()  { awk '$1 == "NOTIFYCMD" { print $2; exit }' /etc/upsmon.conf; }
@@ -197,13 +205,68 @@ EOF
   check
 }
 
+# Copies the files of $1 into $DIR where they differ, each through a temporary file moved into
+# place, so a script that is running keeps its old copy. CHANGED=1 if any file was copied.
+copy_payload() {
+  local f mode
+  CHANGED=0
+  for f in $PAYLOAD; do
+    cmp -s "$1/$f" "$DIR/$f" && continue
+    case "$f" in *.sh) mode=0755 ;; *) mode=0644 ;; esac
+    if ! { cp "$1/$f" "$DIR/.$f.new" && chmod "$mode" "$DIR/.$f.new" && mv -f "$DIR/.$f.new" "$DIR/$f"; }; then
+      rm -f "$DIR/.$f.new"
+      echo "could not copy $f from $1 to $DIR"
+      return 1
+    fi
+    CHANGED=1
+  done
+}
+
+# True if version $1 is newer than $2; an empty $2 (an install from before 0.3.0) is older than any.
+newer() { [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$2" "$1" | sort -V | tail -n 1)" = "$1" ]; }
+
+# Copies the scripts from where this copy of install.sh is (the module's $MODULE_DIR, run by its
+# zima-nut.service, or an unpacked ship.sh archive) under the lock, then installs from $DIR. A new
+# version, a first install or one after --uninstall installs in full; the same version only heals.
+deploy() {
+  [ "$SELF_DIR" != "$(pwd -P)" ] || { echo "--deploy copies into $DIR from another folder: $MODULE_DIR or an unpacked archive"; return 2; }
+  copy_payload "$SELF_DIR" || return 1
+  [ "$CHANGED" = 0 ] || echo "copied the scripts of zima-nut $(cat VERSION) to $DIR"
+  # The lock on fd 8 passes to the successor, so an --uninstall waiting for it runs after it.
+  export ZIMA_NUT_LOCKED=1
+  if [ "$CHANGED" = 1 ] || [ ! -d backup ] || [ -f uninstalled ]; then
+    exec "$DIR/install.sh"
+  fi
+  exec "$DIR/install.sh" --heal
+}
+
+# $1: --updated when the scripts were just replaced by a newer version: install it in full.
 heal() {
   local out rc
   # A self-check that was waiting for --uninstall to finish must not install everything again.
   [ ! -f uninstalled ] || { echo "uninstalled: nothing to heal"; return 0; }
+  # A module newer than the scripts here, whose service did not run. Never an older one: a newer
+  # version may have been shipped by hand.
+  local modver
+  modver="$(cat "$MODULE_DIR/VERSION" 2>/dev/null)"
+  if [ "${1:-}" != --updated ] && [ -n "$modver" ] && newer "$modver" "$(cat VERSION 2>/dev/null)"; then
+    # VERSION is copied last: a copy that failed halfway is tried again on the next run.
+    if ! copy_payload "$MODULE_DIR"; then
+      logger -t zima-nut "could not copy the scripts from the zima-nut module"
+    elif [ "$CHANGED" = 1 ]; then
+      logger -t zima-nut "the zima-nut module has version $modver: installing it"
+      export ZIMA_NUT_LOCKED=1
+      exec "$DIR/install.sh" --heal --updated
+    fi
+  fi
   out="$(check 2>&1)"
   rc=$?
-  if [ $rc -ne 0 ]; then
+  if [ "${1:-}" = --updated ]; then
+    out="$out
+--- installing the new version:
+$(do_install 2>&1)"
+    rc=$?
+  elif [ $rc -ne 0 ]; then
     logger -t zima-nut "self-check failed, installing again"
     out="$out
 --- installing again:
@@ -221,13 +284,18 @@ $(do_install 2>&1)"
   return $rc
 }
 
-# Install, heal and uninstall take turns: an uninstall waits for a running self-check.
-exec 8>/run/zima-nut-install.lock
-flock 8
+# Install, heal and uninstall take turns: an uninstall waits for a running self-check. A run that
+# --deploy or --heal hands over to with exec inherits the lock on fd 8 and keeps it.
+if [ "${ZIMA_NUT_LOCKED:-}" != 1 ]; then
+  exec 8>/run/zima-nut-install.lock
+  flock 8
+fi
+unset ZIMA_NUT_LOCKED
 
 case "${1:-}" in
   --check) check; exit $? ;;
-  --heal) heal; exit $? ;;
+  --heal) heal "${2:-}"; exit $? ;;
+  --deploy) deploy; exit $? ;;
   --uninstall)
     [ -d backup ] || { echo "no backup/ here, nothing to restore"; exit 1; }
     touch uninstalled # a self-check started before the timer went stops here
@@ -245,5 +313,5 @@ case "${1:-}" in
     [ ! -f ups.conf.replaced ] || echo "note: a self-check once replaced /etc/ups.conf; the replaced file is $DIR/ups.conf.replaced"
     exit 0 ;;
   "") do_install; exit $? ;;
-  *) echo "usage: $0 [--check|--heal|--uninstall]"; exit 2 ;;
+  *) echo "usage: $0 [--check|--heal|--uninstall|--deploy]"; exit 2 ;;
 esac

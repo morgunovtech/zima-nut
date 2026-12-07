@@ -30,4 +30,4 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # -x follows "# shellcheck source=settings.example.env", where the settings are defined.
-      - run: shellcheck -x -S warning install.sh poweroff.sh upssched-cmd.sh ship.sh
+      - run: shellcheck -x -S warning install.sh poweroff.sh upssched-cmd.sh ship.sh build.sh

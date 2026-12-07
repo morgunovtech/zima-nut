@@ -1,0 +1,14 @@
+# Part of the zima-nut module (zima-nut.raw). zpkg starts it on install: it copies the scripts to
+# /DATA/AppData/zima-nut and plugs them into ZimaOS's NUT. After a reboot the timer that install.sh
+# writes to /etc/systemd/system keeps the setup in shape; this unit does not need to run again.
+[Unit]
+Description=zima-nut: plug the UPS power-loss scripts into ZimaOS's NUT
+Documentation=https://github.com/morgunovtech/zima-nut
+After=nut-server.service nut-monitor.service
+# /DATA is a late bind mount on ZimaOS.
+RequiresMountsFor=/DATA/AppData
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/share/zima-nut/install.sh --deploy

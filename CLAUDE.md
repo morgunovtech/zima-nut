@@ -12,15 +12,16 @@ Three scripts that plug into the NUT that **ZimaOS** already runs on the owner's
 
 The install, the tests and the upkeep are `README.md` (English, the public one) and its Russian twin `README.ru.md`: change both together. What changed and when is `CHANGELOG.md`. The repo is public (MIT); it is deliberately not in `~/PROJECTS.md` or `projects.json` (the owner: too small).
 
-## Current state (2026-12-06)
+## Current state (2026-12-07)
 
 - ZimaOS 1.8.1: the update from 1.8.0 kept the setup (`--check` all ok right after the boot), and `zima-nut-check.service` repaired a `SHUTDOWNCMD` broken on purpose.
-- Installed on the Zima in `/DATA/AppData/zima-nut`, `DRY_RUN=0`, `CHARGE_LOW=30`, `UPS_OFFDELAY=60`. `./install.sh --check` is all ok.
+- Installed on the Zima as the zpkg module `zima-nut` 0.3.0 (scripts in `/DATA/AppData/zima-nut`), `DRY_RUN=0`, `CHARGE_LOW=30`, `UPS_OFFDELAY=60`. `./install.sh --check` is all ok.
 - The self-check timer reports to a healthchecks.io check of the owner's (`HC_PING_URL` in `settings.env` on the Zima only).
-- The Zima's address and user: `~/ClaudeContext/zima-nut.md` (outside git: the repo is public). Root: `sudo -i`, same password.
+- The Zima's address and user: `~/ClaudeContext/zima-nut.md` (outside git: the repo is public).
 - Verified on the hardware:
   - the FSD, the `shutdown.return` and the outlets going off about 2 min later;
-  - the router and the Zima booting by themselves when mains came back.
+  - the router and the Zima booting by themselves when mains came back;
+  - 0.3.0 on 2026-12-07: `zpkg install` over a hand install (zpkg starts `zima-nut.service`, which deploys), `--heal` taking a new module version, a reboot (module merged, `--check` all ok), `--uninstall` + `zpkg remove` giving back the ZimaOS files, `zpkg install` again after that.
 - Not verified yet:
   - a real discharge down to 30 %;
   - the reboot in `poweroff.sh` when mains is back by the time the shutdown starts.
@@ -49,7 +50,8 @@ The install, the tests and the upkeep are `README.md` (English, the public one) 
 - **Never ask for a password in chat**, and never put one in a command (`sshpass`, `sudo -S`, `echo … |`).
 - **Avoid sshd's penalties.** OpenSSH 10.2 penalises a source that opens connections without logging in or aborts a login. You then get "Not allowed at this time" or "Connection reset". Do not probe port 22 with `nc` or `ssh -o BatchMode`; after a penalty, wait 1–2 min.
 - **SSH is by key only** (passwords are off since 2026-12-06). Anything that does not need root runs straight from the Bash tool: `ssh <user>@<zima-address> '<command>'` (both in `~/ClaudeContext/zima-nut.md`).
-- **Root goes through tmux.** `sudo -i` still asks for the password, and the Bash tool has no TTY.
+- **Root commands go over that SSH by key** when the owner has enabled it (how, and whether it is on: `~/ClaudeContext/zima-nut.md`). `/tmp` on the Zima is a tmpfs: a file copied there is gone after a reboot.
+- **Otherwise root goes through tmux**, the Bash tool has no TTY:
   1. Ask the owner to open a separate Terminal window and run:
      - `tmux new -s zima`
      - `ssh <user>@<zima-address>` (no password: the key)
@@ -85,6 +87,9 @@ The install, the tests and the upkeep are `README.md` (English, the public one) 
   - sets `ups.delay.shutdown` and `ups.delay.start` and reads them back;
   - only on a confirmed `OB` (read at the start and again right before) sends `shutdown.return`, then `exec poweroff` whatever happened; on `OL` reboots with no UPS command, and with the status unreadable powers off with no UPS command;
   - `--check` only sets and reads the delays.
+- The ZimaOS module, `zima-nut.raw` (`build.sh`, Linux with squashfs-tools): a systemd-sysext image with the four files and `VERSION` in `/usr/share/zima-nut`, `module/zima-nut.service` and `module/zima-nut.json`. zpkg starts the service, which runs `install.sh --deploy`: copy the files to `/DATA/AppData/zima-nut`, install from there. `/etc` never points into `/usr`, so the setup outlives the module. `--heal` copies a module whose `VERSION` is newer than the one in `/DATA/AppData/zima-nut` (`ship.sh` packs `VERSION` too).
+  - zpkg takes the image only as `<name>.raw` with `extension-release.<name>` inside and needs `usr/share/casaos/modules/<name>.json`; a Mod-Store `repo` entry downloads `releases/latest/download/<name>.raw`. Name, asset and Mod-Store entry are all `zima-nut`.
+  - Units inside a sysext do not start at boot on ZimaOS: boot is `zima-nut-check.timer` in `/etc`.
 - `ship.sh`, on the Mac: `./ship.sh <user>@<zima-address>` packs the four files and copies the archive to `/tmp/zima-nut/zima-nut.tar.gz` on the Zima. The host is an argument so that the public repo carries no default.
 - Everything logs with tag `zima-nut`: `journalctl -t zima-nut`.
 
@@ -99,4 +104,4 @@ The install, the tests and the upkeep are `README.md` (English, the public one) 
 
 ## Release
 
-CI runs gitleaks and shellcheck. `land` does not know this repo and branch protection needs a public repo, so merge by hand with `gh pr merge --squash` after green CI and the CodeRabbit review, then tag `vX.Y.Z`. There is no deploy pipeline: the Zima runs whatever was last shipped and installed there (README steps 1–2), so a merged change is not live until it is installed. Record each change in `CHANGELOG.md` (`## x.y.z — YYYY-MM-DD`).
+CI runs gitleaks and shellcheck. `land` does not know this repo and branch protection needs a public repo, so merge by hand with `gh pr merge --squash` after green CI and the CodeRabbit review, then tag `vX.Y.Z`: the tag must equal the top version of `CHANGELOG.md`, and `module.yml` builds `zima-nut.raw` and attaches it to that release (creating the release if there is none). There is no deploy pipeline: the Zima runs whatever was last shipped and installed there (README steps 1–2), so a merged change is not live until it is installed. Record each change in `CHANGELOG.md` (`## x.y.z — YYYY-MM-DD`).

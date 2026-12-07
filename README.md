@@ -4,7 +4,7 @@ Power-loss protection for a **ZimaBoard** on **ZimaOS** behind a UPS. On battery
 
 **License:** [MIT](LICENSE) · **Русская версия:** [README.ru.md](README.ru.md)
 
-zima-nut does not bring its own NUT. ZimaOS already runs NUT for a USB UPS; zima-nut adds three scripts to it in `/DATA/AppData/zima-nut`.
+zima-nut does not bring its own NUT. ZimaOS already runs NUT for a USB UPS; zima-nut adds three scripts to it in `/DATA/AppData/zima-nut`. It installs as a ZimaOS module with `zpkg`, or by hand.
 
 - **Tested with:** a **Hikvision DS-UPS2000** (USB `0665:5161`, Megatec protocol, `nutdrv_qx`) on ZimaOS 1.8.0 with NUT 2.8.4.
 - **Other UPS models:** should work if their driver supports `shutdown.return`. Not tested.
@@ -23,7 +23,8 @@ zima-nut does not bring its own NUT. ZimaOS already runs NUT for a USB UPS; zima
 - the forced shutdown;
 - the outlets cut `UPS_OFFDELAY` seconds later;
 - the automatic boot when mains returned. The UPS counts `UPS_ONDELAY` from the moment it cut the outlets, so after a long outage they come back within seconds of mains;
-- a ZimaOS update from 1.8.0 to 1.8.1 kept the setup, and the self-check put back a `SHUTDOWNCMD` changed by hand.
+- a ZimaOS update from 1.8.0 to 1.8.1 kept the setup, and the self-check put back a `SHUTDOWNCMD` changed by hand;
+- on 2026-12-07, the module: `zpkg install`, a reboot, then `install.sh --uninstall` and `zpkg remove` giving back the ZimaOS files.
 
 **Known limit of this UPS.** If mains returns in the `UPS_OFFDELAY` seconds between the command and the cut, the DS-UPS2000 (firmware V3.65) still cuts its outlets and then keeps them off, even after another outage, until someone presses its power button. Tested twice, with `ups.delay.start` 180 and 0. That is why `UPS_OFFDELAY` is short: the Zima's shutdown takes about 15 s, so 60 s is a safe margin and a short window. If it ever happens, healthchecks.io alerts when the daily report does not come.
 
@@ -62,23 +63,47 @@ The first run saves the original files to `/DATA/AppData/zima-nut/backup/`.
 > [!WARNING]
 > Before any test that pulls the UPS plug, unplug external disks. A power cut is what killed the owner's previous external HDD.
 
-1. **Copy the files.** On the Mac:
+1. **Install.** Either way, the scripts end up in `/DATA/AppData/zima-nut` and run from there.
+
+   **As a ZimaOS module** (`zpkg`). On the Zima (`ssh user@zima-address`):
+
+   ```sh
+   sudo -i
+   d=$(mktemp -d) && cd "$d" &&
+     curl -fLO https://github.com/morgunovtech/zima-nut/releases/latest/download/zima-nut.raw &&
+     curl -fLO https://github.com/morgunovtech/zima-nut/releases/latest/download/zima-nut.raw.sha256 &&
+     sha256sum -c zima-nut.raw.sha256 && zpkg install "$d/zima-nut.raw"
+   ```
+
+   - The file must be called `zima-nut.raw`: zpkg refuses an image under any other name.
+   - zpkg starts `zima-nut.service`. It copies the scripts from the module to `/DATA/AppData/zima-nut` and runs `install.sh` there.
+   - After a reboot the self-check timer keeps the setup in place. The module's service does not need to run again.
+   - The image is checked against its `.sha256` before zpkg gets it, in a folder only root can write to.
+   - A new version: the same lines with `zpkg remove zima-nut &&` before `zpkg install`. `settings.env` and the password stay.
+
+   **By hand, without zpkg.** On the Mac, in this repo:
 
    ```sh
    ./ship.sh user@zima-address
    ```
 
-   It asks for the ZimaOS password and ends with `copied to user@zima-address:/tmp/zima-nut/zima-nut.tar.gz`.
-
-2. **Install.** On the Zima (`ssh user@zima-address`):
+   It ends with `copied to user@zima-address:/tmp/zima-nut/zima-nut.tar.gz`. Then on the Zima:
 
    ```sh
    sudo -i
-   mkdir -p /DATA/AppData/zima-nut && cd /DATA/AppData/zima-nut
-   tar xzf /tmp/zima-nut/zima-nut.tar.gz && chown root:root ./* && ./install.sh
+   d=$(mktemp -d) && tar xzf /tmp/zima-nut/zima-nut.tar.gz -C "$d" && "$d/install.sh" --deploy
    ```
 
-   Every check line says `ok`. The last one says `note DRY_RUN=1: at 30% it only logs`.
+   `--deploy` copies the scripts to `/DATA/AppData/zima-nut` while holding the self-check's lock, then installs from there.
+
+2. **Check.**
+
+   ```sh
+   cd /DATA/AppData/zima-nut
+   ./install.sh --check
+   ```
+
+   Every line says `ok`. The last one says `note DRY_RUN=1: at 30% it only logs`: a first install never shuts the Zima down by itself until you set `DRY_RUN=0`.
 
 3. **Dry run.** The charge watcher only logs here. Make sure `DRY_RUN=1` (a reinstall keeps the old `settings.env`) and set the threshold to 100 % so it fires at once:
 
@@ -136,7 +161,7 @@ sudo -i
 - With `HC_PING_URL` set, the timer runs this check daily and repairs what it can.
 - If you run it by hand and see `FAIL` lines, run `/DATA/AppData/zima-nut/install.sh` again. `settings.env` and the password stay as they are.
 - The log: `journalctl -t zima-nut`.
-- To put everything back as it was: `/DATA/AppData/zima-nut/install.sh --uninstall`.
+- To put everything back as it was: `/DATA/AppData/zima-nut/install.sh --uninstall`, then, if it came as a module, `zpkg remove zima-nut`. Removing the module alone changes nothing on the Zima: the scripts run from `/DATA/AppData/zima-nut` and keep working.
 
 ## Settings (`settings.env`)
 
@@ -157,6 +182,8 @@ upsd in ZimaOS listens on all addresses, port 3493, and zima-nut does not change
 
 | What | Where | How to remove |
 |---|---|---|
-| Scripts, `settings.env`, `upsd.pw`, `ups.conf.good`, `backup/` (and `ups.conf.replaced` if the self-check ever replaced `/etc/ups.conf`) | The Zima, `/DATA/AppData/zima-nut` | First `install.sh --uninstall`, then `rm -rf /DATA/AppData/zima-nut`. |
+| Scripts, `settings.env`, `upsd.pw`, `ups.conf.good`, `backup/`, `VERSION` (and `ups.conf.replaced` if the self-check ever replaced `/etc/ups.conf`) | The Zima, `/DATA/AppData/zima-nut` | First `install.sh --uninstall`, then `rm -rf /DATA/AppData/zima-nut`. |
+| The module `zima-nut` (scripts in `/usr/share/zima-nut`, `zima-nut.service`), if installed with zpkg | The Zima, merged into `/usr` | After `install.sh --uninstall`: `zpkg remove zima-nut`. |
+| `zima-nut.raw` | The assets of each GitHub release, built by `.github/workflows/module.yml` | Delete the release asset. |
 | User `zimanut`, `SHUTDOWNCMD`, `CMDSCRIPT`, the self-check timer | The Zima, `/etc` | `install.sh --uninstall` |
 | The self-check | The owner's healthchecks.io account | Delete the check there. |
