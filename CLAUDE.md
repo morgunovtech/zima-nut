@@ -50,8 +50,8 @@ The install, the tests and the upkeep are `README.md` (English, the public one) 
 - **Never ask for a password in chat**, and never put one in a command (`sshpass`, `sudo -S`, `echo … |`).
 - **Avoid sshd's penalties.** OpenSSH 10.2 penalises a source that opens connections without logging in or aborts a login. You then get "Not allowed at this time" or "Connection reset". Do not probe port 22 with `nc` or `ssh -o BatchMode`; after a penalty, wait 1–2 min.
 - **SSH is by key only** (passwords are off since 2026-12-06). Anything that does not need root runs straight from the Bash tool: `ssh <user>@<zima-address> '<command>'` (both in `~/ClaudeContext/zima-nut.md`).
-- **Root is `sudo -n` over that SSH**, no tmux: the owner gave the SSH user passwordless sudo on 2026-12-07 (a file in `/etc/sudoers.d`, in the `/etc` overlay; its name is in `~/ClaudeContext/zima-nut.md`). Example: `ssh <user>@<zima-address> 'sudo -n /DATA/AppData/zima-nut/install.sh --check'`. `/tmp` is a tmpfs: a file copied there is gone after a reboot.
-- **If `sudo -n` asks for a password** (a ZimaOS update dropped the file), fall back to tmux, the Bash tool has no TTY:
+- **Root commands go over that SSH by key** when the owner has enabled it (how, and whether it is on: `~/ClaudeContext/zima-nut.md`). `/tmp` on the Zima is a tmpfs: a file copied there is gone after a reboot.
+- **Otherwise root goes through tmux**, the Bash tool has no TTY:
   1. Ask the owner to open a separate Terminal window and run:
      - `tmux new -s zima`
      - `ssh <user>@<zima-address>` (no password: the key)
