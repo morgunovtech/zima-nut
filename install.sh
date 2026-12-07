@@ -13,12 +13,11 @@
 # The ZimaOS module (zima-nut.raw, installed with zpkg) carries these files read-only in
 # /usr/share/zima-nut; its zima-nut.service runs "install.sh --deploy" from there, which copies them
 # here and installs. Everything runs from here either way, so removing the module leaves a working
-# setup; --heal copies a newer version from the module when there is one.
+# setup; --heal copies the module's version when it is newer than the one here (VERSION).
 set -u
 DIR=/DATA/AppData/zima-nut
 MODULE_DIR=/usr/share/zima-nut
-MODULE_RELEASE=/usr/lib/extension-release.d/extension-release.zima-nut
-PAYLOAD="install.sh poweroff.sh upssched-cmd.sh settings.example.env"
+PAYLOAD="install.sh poweroff.sh upssched-cmd.sh settings.example.env VERSION"
 FILES="/etc/upsd.users /etc/upsmon.conf /etc/upssched.conf"
 UNIT_DIR=/etc/systemd/system
 SELF_DIR="$(cd "$(dirname "$0")" && pwd -P)"
@@ -223,18 +222,17 @@ copy_payload() {
   done
 }
 
-# The version of the zima-nut module merged into /usr, empty without one.
-module_version() { sed -n 's/^SYSEXT_VERSION_ID=//p' "$MODULE_RELEASE" 2>/dev/null; }
+# True if version $1 is newer than $2; an empty $2 (an install from before 0.3.0) is older than any.
+newer() { [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$2" "$1" | sort -V | tail -n 1)" = "$1" ]; }
 
 # zima-nut.service of the module runs this. A new version, a first install or one after
 # --uninstall installs in full; the same version again only heals.
 deploy() {
   [ "$SELF_DIR" != "$(pwd -P)" ] || { echo "--deploy copies from the module's $MODULE_DIR, not from $DIR"; return 2; }
   copy_payload "$SELF_DIR" || return 1
-  # The module version these scripts came from: --heal copies again only when it changes, so a
-  # newer version shipped by hand is not replaced by the module's older one.
-  module_version >module.version
-  [ "$CHANGED" = 0 ] || echo "copied the scripts of zima-nut $(cat module.version) to $DIR"
+  [ "$CHANGED" = 0 ] || echo "copied the scripts of zima-nut $(cat VERSION) to $DIR"
+  # The lock on fd 8 passes to the successor, so an --uninstall waiting for it runs after it.
+  export ZIMA_NUT_LOCKED=1
   if [ "$CHANGED" = 1 ] || [ ! -d backup ] || [ -f uninstalled ]; then
     exec "$DIR/install.sh"
   fi
@@ -246,17 +244,17 @@ heal() {
   local out rc
   # A self-check that was waiting for --uninstall to finish must not install everything again.
   [ ! -f uninstalled ] || { echo "uninstalled: nothing to heal"; return 0; }
-  # Another version of the module than the one deployed last, whose service did not run.
+  # A module newer than the scripts here, whose service did not run. Never an older one: a newer
+  # version may have been shipped by hand.
   local modver
-  modver="$(module_version)"
-  if [ "${1:-}" != --updated ] && [ -n "$modver" ] && [ "$modver" != "$(cat module.version 2>/dev/null)" ]; then
-    if copy_payload "$MODULE_DIR"; then
-      echo "$modver" >module.version
-    else
+  modver="$(cat "$MODULE_DIR/VERSION" 2>/dev/null)"
+  if [ "${1:-}" != --updated ] && [ -n "$modver" ] && newer "$modver" "$(cat VERSION 2>/dev/null)"; then
+    # VERSION is copied last: a copy that failed halfway is tried again on the next run.
+    if ! copy_payload "$MODULE_DIR"; then
       logger -t zima-nut "could not copy the scripts from the zima-nut module"
-    fi
-    if [ "${CHANGED:-0}" = 1 ]; then
-      logger -t zima-nut "the zima-nut module has a new version: installing it"
+    elif [ "$CHANGED" = 1 ]; then
+      logger -t zima-nut "the zima-nut module has version $modver: installing it"
+      export ZIMA_NUT_LOCKED=1
       exec "$DIR/install.sh" --heal --updated
     fi
   fi
@@ -285,9 +283,13 @@ $(do_install 2>&1)"
   return $rc
 }
 
-# Install, heal and uninstall take turns: an uninstall waits for a running self-check.
-exec 8>/run/zima-nut-install.lock
-flock 8
+# Install, heal and uninstall take turns: an uninstall waits for a running self-check. A run that
+# --deploy or --heal hands over to with exec inherits the lock on fd 8 and keeps it.
+if [ "${ZIMA_NUT_LOCKED:-}" != 1 ]; then
+  exec 8>/run/zima-nut-install.lock
+  flock 8
+fi
+unset ZIMA_NUT_LOCKED
 
 case "${1:-}" in
   --check) check; exit $? ;;

@@ -3,7 +3,8 @@
 ## 0.3.0 — 2026-12-07
 
 - ZimaOS module: `zima-nut.raw`, a systemd-sysext image for `zpkg install`, attached to every release by CI (`build.sh`, `.github/workflows/module.yml`). It carries the scripts read-only in `/usr/share/zima-nut`; its `zima-nut.service`, which zpkg starts, runs `install.sh --deploy`: copies them to `/DATA/AppData/zima-nut` and installs from there, so removing the module leaves a working setup. One image for amd64 and arm64, the same bytes from the same commit.
-- `install.sh --deploy` installs in full on a new version, a first install or one after `--uninstall`, and only heals otherwise. `--heal` copies the scripts of a module version other than the one deployed last (`module.version`), so a version shipped by hand is not replaced by an older module.
+- `install.sh --deploy` installs in full on a new version, a first install or one after `--uninstall`, and only heals otherwise. `--heal` copies the scripts of a module newer than the ones in `/DATA/AppData/zima-nut` (`VERSION`, which `ship.sh` packs too), so a module upgrade lands even if its service did not run, and a version shipped by hand is never replaced by an older module. A run that `--deploy` or `--heal` hands over to keeps the install lock, so a waiting `--uninstall` comes after it.
+- The release workflow publishes a new release only once `zima-nut.raw` is in it.
 - README: install with zpkg; the copy with `ship.sh` stays for those who do not use it.
 - Tested on the hardware (ZimaOS 1.8.1): `zpkg install` over a hand install (zpkg starts `zima-nut.service`), `--heal` taking a new module version, a reboot with `--check` all ok, `--uninstall` + `zpkg remove` giving back the ZimaOS files, and `zpkg install` again.
 

@@ -178,7 +178,7 @@ upsd in ZimaOS listens on all addresses, port 3493, and zima-nut does not change
 
 | What | Where | How to remove |
 |---|---|---|
-| Scripts, `settings.env`, `upsd.pw`, `ups.conf.good`, `backup/`, `module.version` (and `ups.conf.replaced` if the self-check ever replaced `/etc/ups.conf`) | The Zima, `/DATA/AppData/zima-nut` | First `install.sh --uninstall`, then `rm -rf /DATA/AppData/zima-nut`. |
+| Scripts, `settings.env`, `upsd.pw`, `ups.conf.good`, `backup/`, `VERSION` (and `ups.conf.replaced` if the self-check ever replaced `/etc/ups.conf`) | The Zima, `/DATA/AppData/zima-nut` | First `install.sh --uninstall`, then `rm -rf /DATA/AppData/zima-nut`. |
 | The module `zima-nut` (scripts in `/usr/share/zima-nut`, `zima-nut.service`), if installed with zpkg | The Zima, merged into `/usr` | After `install.sh --uninstall`: `zpkg remove zima-nut`. |
 | `zima-nut.raw` | The assets of each GitHub release, built by `.github/workflows/module.yml` | Delete the release asset. |
 | User `zimanut`, `SHUTDOWNCMD`, `CMDSCRIPT`, the self-check timer | The Zima, `/etc` | `install.sh --uninstall` |

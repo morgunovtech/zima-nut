@@ -24,6 +24,8 @@ trap 'rm -rf "$STAGE"' EXIT
 mkdir -p "$STAGE/usr/share/$NAME" "$STAGE/usr/lib/systemd/system" \
   "$STAGE/usr/lib/extension-release.d" "$STAGE/usr/share/casaos/modules"
 cp install.sh poweroff.sh upssched-cmd.sh settings.example.env "$STAGE/usr/share/$NAME/"
+# VERSION tells install.sh --heal whether the module is newer than the scripts it runs.
+echo "$VERSION" >"$STAGE/usr/share/$NAME/VERSION"
 cp module/$NAME.service "$STAGE/usr/lib/systemd/system/"
 cp module/$NAME.json "$STAGE/usr/share/casaos/modules/"
 # ID=_any: the image stays mergeable across ZimaOS updates.

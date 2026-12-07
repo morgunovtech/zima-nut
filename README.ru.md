@@ -178,7 +178,7 @@ upsd в ZimaOS слушает все адреса, порт 3493, и zima-nut э
 
 | Что | Где | Как убрать |
 |---|---|---|
-| Скрипты, `settings.env`, `upsd.pw`, `ups.conf.good`, `backup/`, `module.version` (и `ups.conf.replaced`, если самопроверка когда-то заменила `/etc/ups.conf`) | Зима, `/DATA/AppData/zima-nut` | Сначала `install.sh --uninstall`, потом `rm -rf /DATA/AppData/zima-nut`. |
+| Скрипты, `settings.env`, `upsd.pw`, `ups.conf.good`, `backup/`, `VERSION` (и `ups.conf.replaced`, если самопроверка когда-то заменила `/etc/ups.conf`) | Зима, `/DATA/AppData/zima-nut` | Сначала `install.sh --uninstall`, потом `rm -rf /DATA/AppData/zima-nut`. |
 | Модуль `zima-nut` (скрипты в `/usr/share/zima-nut`, `zima-nut.service`), если ставили через zpkg | Зима, подключён в `/usr` | После `install.sh --uninstall`: `zpkg remove zima-nut`. |
 | `zima-nut.raw` | Файлы каждого релиза на GitHub, собирает `.github/workflows/module.yml` | Удалить файл из релиза. |
 | Пользователь `zimanut`, `SHUTDOWNCMD`, `CMDSCRIPT`, таймер самопроверки | Зима, `/etc` | `install.sh --uninstall` |
