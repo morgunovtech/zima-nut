@@ -10,7 +10,7 @@ Three scripts that plug into the NUT that **ZimaOS** already runs on the owner's
 - send the UPS `shutdown.return` right before, so it cuts its outlets and powers them again when mains returns;
 - the board then boots by itself.
 
-The install, the tests and the upkeep are `README.md` (English, the public one) and its Russian twin `README.ru.md`: change both together. What changed and when is `CHANGELOG.md`. The repo is public (MIT); it is deliberately not in `~/PROJECTS.md` or `projects.json` (the owner: too small).
+The install, the tests and the upkeep are `README.md` (English, the public one) and its Russian twin `README.ru.md`: change both together. What changed and when is `CHANGELOG.md`. The repo is public (MIT); it is listed in `~/PROJECTS.md` and `~/CLAUDE.md` but deliberately not in `projects.json` (the owner's decision of 2026-12-06: too small for the showcase).
 
 ## Current state (2026-12-07)
 
