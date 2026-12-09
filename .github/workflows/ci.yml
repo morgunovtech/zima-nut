@@ -6,21 +6,18 @@ on:
   pull_request:
 
 jobs:
+  # The scan every morgunovtech repository runs, written once in morgunovtech/ci:
+  # checkout with history, then gitleaks over the commits of the push or the PR.
   secrets:
     name: secrets
-    # The action lists the PR's commits through the API; the default token
+    # gitleaks lists the PR's commits through the API; the default token
     # cannot read pull requests.
     permissions:
       contents: read
       pull-requests: read
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-      - uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - uses: morgunovtech/ci/secrets@e447d3682eb01358db899475e50b3de175450bbf # v0.1.1
 
   shellcheck:
     name: shellcheck
