@@ -9,8 +9,9 @@
 #   poweroff.sh --check   sets the delays and reads them back; sends nothing, powers nothing off.
 DIR=/DATA/AppData/zima-nut
 UPS=ups@127.0.0.1
+# A missing settings.env must not stop the power-off: sh exits on a "." it cannot read.
 # shellcheck source=settings.example.env
-. "$DIR/settings.env"
+[ ! -r "$DIR/settings.env" ] || . "$DIR/settings.env"
 : "${UPS_OFFDELAY:=60}" "${UPS_ONDELAY:=180}" # defaults, should settings.env lack them
 PW="$(cat "$DIR/upsd.pw")"
 log() { logger -t zima-nut "$*"; echo "zima-nut: $*"; }

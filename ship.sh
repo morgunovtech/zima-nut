@@ -1,6 +1,6 @@
 #!/bin/sh
 # Run on the Mac from the repo folder: ./ship.sh user@zima-address (or set ZIMA_HOST).
-# Packs what the Zima needs and copies it over SSH (asks the ZimaOS password) to
+# Packs what the Zima needs and copies it over SSH to
 # /tmp/zima-nut/zima-nut.tar.gz: the home folder of ZimaOS users (/DATA) belongs to root. The folder
 # is the SSH user's own and private, so no other local user can swap the archive before root runs it.
 # settings.env and upsd.pw are never shipped: they live only on the Zima.

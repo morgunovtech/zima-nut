@@ -103,7 +103,7 @@ The first run saves the original files to `/DATA/AppData/zima-nut/backup/`.
    ./install.sh --check
    ```
 
-   Every line says `ok`. The last one says `note DRY_RUN=1: at 30% it only logs`: a first install never shuts the Zima down by itself until you set `DRY_RUN=0`.
+   Every line says `ok`, apart from `note` lines. The last one says `note DRY_RUN=1: at 30% or after 20 min it only logs`: a first install never shuts the Zima down by itself until you set `DRY_RUN=0`.
 
 3. **Dry run.** The charge watcher only logs here. Make sure `DRY_RUN=1` (a reinstall keeps the old `settings.env`) and set the threshold to 100 % so it fires at once:
 
@@ -125,7 +125,7 @@ The first run saves the original files to `/DATA/AppData/zima-nut/backup/`.
    ```
 
    - Pull the plug. The Zima shuts down at once.
-   - About 2 minutes later the UPS cuts its outlets.
+   - `UPS_OFFDELAY` seconds later (60 by default) the UPS cuts its outlets.
    - Put the plug back. The Zima boots by itself.
 
 5. **Production.** This step is required: without it, any power cut shuts the Zima down at once.

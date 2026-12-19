@@ -33,6 +33,8 @@ check() {
   local bad=0
   ok()   { echo "  ok    $*"; }
   fail() { echo "  FAIL  $*"; bad=1; }
+  # Without it the watcher falls back to DRY_RUN=1, and poweroff.sh to the default delays.
+  [ -r settings.env ] || fail "no settings.env in $DIR"
   # shellcheck source=settings.example.env
   . ./settings.env
   : "${CHARGE_LOW:=30}" "${DRY_RUN:=1}" "${ONBATT_MAX_MIN:=20}"
