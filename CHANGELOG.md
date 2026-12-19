@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.1 — 2026-12-19
+
+- `poweroff.sh` powers the Zima off even when `settings.env` is missing or unreadable, with the default delays: `/bin/sh` used to exit on the failed `.` before any power-off, leaving the Zima running on battery. `install.sh --check` now names a missing `settings.env` itself (it used to show only through `poweroff.sh --check` failing), so the self-check still repairs it.
+- README: the `--check` line of a first install and the time to the outlet cut (`UPS_OFFDELAY`, 60 s by default, not 2 minutes) match the scripts.
+- CI: the `secrets` job takes `morgunovtech/ci` v0.3.1.
+
 ## 0.3.0 — 2026-12-07
 
 - ZimaOS module: `zima-nut.raw`, a systemd-sysext image for `zpkg install`, attached to every release by CI (`build.sh`, `.github/workflows/module.yml`). It carries the scripts read-only in `/usr/share/zima-nut`; its `zima-nut.service`, which zpkg starts, runs `install.sh --deploy`: copies them to `/DATA/AppData/zima-nut` and installs from there, so removing the module leaves a working setup. One image for amd64 and arm64, the same bytes from the same commit.
