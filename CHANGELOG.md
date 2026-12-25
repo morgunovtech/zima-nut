@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.2 — 2026-12-25
+
+- `poweroff.sh` no longer logs `UPS will cut its outlets` when the driver reported `shutdown.return` as failed. `upscmd -w` exits 0 on `ERR FAILED`, and the script looked only at the exit code. The log now says the UPS did not confirm the command and quotes the answer; a command that upsd did not take at all is logged with its reason too. What the Zima does is unchanged: the command is sent once and the Zima powers off either way.
+- README: the first real long outage (2026-12-25), and what the UPS should power besides the Zima: without the router no alert leaves the house.
+
 ## 0.3.1 — 2026-12-19
 
 - `poweroff.sh` powers the Zima off even when `settings.env` is missing or unreadable, with the default delays: `/bin/sh` used to exit on the failed `.` before any power-off, leaving the Zima running on battery. `install.sh --check` now names a missing `settings.env` itself (it used to show only through `poweroff.sh --check` failing), so the self-check still repairs it.

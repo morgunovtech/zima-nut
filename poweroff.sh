@@ -15,6 +15,7 @@ UPS=ups@127.0.0.1
 : "${UPS_OFFDELAY:=60}" "${UPS_ONDELAY:=180}" # defaults, should settings.env lack them
 PW="$(cat "$DIR/upsd.pw")"
 log() { logger -t zima-nut "$*"; echo "zima-nut: $*"; }
+last_line() { l="$(printf '%s\n' "$1" | tail -n 1)"; echo "${l:-no answer}"; }
 
 set_delays() {
   upsrw -s ups.delay.shutdown="$UPS_OFFDELAY" -u zimanut -p "$PW" -w "$UPS" >/dev/null 2>&1 || return 1
@@ -64,9 +65,16 @@ else
   when="after the driver's own delay and power them again when mains returns"
 fi
 on_battery_or_leave # mains may have come back while the delays were set
-if upscmd -u zimanut -p "$PW" -w "$UPS" shutdown.return >/dev/null 2>&1; then
-  log "UPS will cut its outlets $when"
+# upscmd exits 0 even when the driver reports the command as failed: with -w only its text says so
+# ("SUCCESS" or "ERR ..."). An error there is "not confirmed", not "refused": on 2026-12-25 the driver
+# said "ERR FAILED" and the Zima was up again 5 minutes later. The command is not sent twice: what a
+# repeat does to a countdown already running on this UPS is not known.
+if answer="$(upscmd -u zimanut -p "$PW" -w "$UPS" shutdown.return 2>&1)"; then
+  case "$answer" in
+    *SUCCESS*) log "UPS will cut its outlets $when" ;;
+    *) log "UPS did not confirm shutdown.return ($(last_line "$answer")). If it took the command, it will cut its outlets $when; if not, the Zima will NOT boot by itself" ;;
+  esac
 else
-  log "UPS refused shutdown.return: the Zima will NOT boot by itself when mains returns"
+  log "shutdown.return failed ($(last_line "$answer")): the Zima will probably NOT boot by itself when mains returns"
 fi
 exec /usr/sbin/poweroff
