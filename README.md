@@ -1,12 +1,16 @@
 # zima-nut
 
-Power-loss protection for a **ZimaBoard** on **ZimaOS** behind a UPS. On battery the board shuts down cleanly, then the UPS cuts its outlets. When mains returns, the UPS powers the outlets again and the board boots by itself, with no power button needed.
+Shuts a **ZimaBoard** down cleanly during a long power cut and starts it again when mains power returns. It adds the step that the UPS support built into **ZimaOS** leaves out: telling the UPS to switch its outlets off and back on.
 
 **License:** [MIT](LICENSE) · **Русская версия:** [README.ru.md](README.ru.md)
 
 zima-nut does not bring its own NUT. ZimaOS already runs NUT for a USB UPS; zima-nut adds three scripts to it in `/DATA/AppData/zima-nut`. It installs as a ZimaOS module with `zpkg`, or by hand.
 
-- **Tested with:** a **Hikvision DS-UPS2000** (USB `0665:5161`, Megatec protocol, `nutdrv_qx`) on ZimaOS 1.8.0 with NUT 2.8.4.
+**Before you install**
+
+- **Everything on the UPS loses power**, not only the Zima: at the end of a long outage the UPS cuts all its outlets.
+- **The automatic start is not guaranteed.** With the tested UPS, mains that returns in the minute between the command and the cut leaves the outlets off until someone presses its button ([details](#how-it-works)). Set up an outside check, such as healthchecks.io, that notices when the Zima stays silent.
+- **Tested with:** a **Hikvision DS-UPS2000** (USB `0665:5161`, Megatec protocol, `nutdrv_qx`) on ZimaOS 1.8.0 and 1.8.1 with NUT 2.8.4.
 - **Other UPS models:** should work if their driver supports `shutdown.return`. Not tested.
 
 ## How it works
