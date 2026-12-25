@@ -26,6 +26,10 @@ zima-nut does not bring its own NUT. ZimaOS already runs NUT for a USB UPS; zima
 - a ZimaOS update from 1.8.0 to 1.8.1 kept the setup, and the self-check put back a `SHUTDOWNCMD` changed by hand;
 - on 2026-12-07, the module: `zpkg install`, a reboot, then `install.sh --uninstall` and `zpkg remove` giving back the ZimaOS files.
 
+**A real outage on 2026-12-25:** 20 minutes on battery (58 % left), a clean shutdown by the time limit, and the Zima was up again 5 minutes after the shutdown began. The driver reported `shutdown.return` as failed (`ERR FAILED`) that time, so the log of 0.3.2 and later calls such a command "not confirmed" instead of promising the cut.
+
+**Put the router on the UPS too.** Without it the home has no internet from the first second of an outage, and no alert can leave the Zima until mains and the internet are back.
+
 **Known limit of this UPS.** If mains returns in the `UPS_OFFDELAY` seconds between the command and the cut, the DS-UPS2000 (firmware V3.65) still cuts its outlets and then keeps them off, even after another outage, until someone presses its power button. Tested twice, with `ups.delay.start` 180 and 0. That is why `UPS_OFFDELAY` is short: the Zima's shutdown takes about 15 s, so 60 s is a safe margin and a short window. If it ever happens, healthchecks.io alerts when the daily report does not come.
 
 **Not tested yet:**

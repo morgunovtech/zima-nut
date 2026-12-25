@@ -23,6 +23,7 @@ The install, the tests and the upkeep are `README.md` (English, the public one) 
   - the FSD, the `shutdown.return` and the outlets going off about 2 min later;
   - the router and the Zima booting by themselves when mains came back;
   - 0.3.0 on 2026-12-07: `zpkg install` over a hand install (zpkg starts `zima-nut.service`, which deploys), `--heal` taking a new module version, a reboot (module merged, `--check` all ok), `--uninstall` + `zpkg remove` giving back the ZimaOS files, `zpkg install` again after that.
+  - a real outage on 2026-12-25: the shutdown by `ONBATT_MAX_MIN` at 58 %, the Zima booting 5 min later. The driver answered `shutdown.return` with `ERR FAILED`; whether the outlets were cut by the command is inferred from the boot, nobody watched them.
 - Not verified yet:
   - a real discharge down to 30 %;
   - the reboot in `poweroff.sh` when mains is back by the time the shutdown starts.
