@@ -7,7 +7,8 @@
 #   - no answer from it for 2 min: /run/zima-nut-gone ("since usb": epoch seconds; usb is 1 when the
 #     UPS is on the USB bus, 0 when it is not, ? when unknown) and an alert to healthchecks.io, once,
 #     and again when it is back for a minute (WATCH_ALERT=0: the file and the log only);
-#   - every outage of a minute or more goes to battery-runs: "start seconds first% last% load% full".
+#   - every outage of a minute or more goes to battery-runs: "start seconds first% last% load% full"
+#     (load ? when the UPS does not tell it: such an outage is compared with nothing).
 # By hand, or from another script, as root:
 #   ./upssched-cmd.sh battery      "2.1 1798177667" when the battery runs down 2.1 times as fast as in
 #                                  the outage that began then; nothing when it does not or cannot be told
@@ -22,6 +23,8 @@ OUTAGE=/run/zima-nut-onbatt # when the current outage began, in seconds since th
 GONE=/run/zima-nut-gone       # the UPS does not answer, and that has been said
 CONTACT=/run/zima-nut-contact # when it last came back
 UNSEEN=/run/zima-nut-unseen   # nobody saw the current outage begin
+UNSENT=/run/zima-nut-unsent   # the alert that has not gone out yet
+BACK=/run/zima-nut-mains      # when mains last came back; after a boot, not before the boot
 RUN=$DIR/battery-run RUNS=$DIR/battery-runs # the outage going on, and the finished ones
 MUTE=120 STEADY=60 BOOTING=300 # s: silence worth telling, an answer worth trusting, a boot NUT may take
 RESTED=43200                   # s on mains after which the battery counts as full
@@ -59,17 +62,17 @@ alert() {
 
 # Started by COMMBAD. NUT restarts within seconds and comes up slowly after a boot: neither is news.
 watch_gone() {
-  local since usb began back="" text="" next=0
+  local since usb began back="" text next=0
   exec 7>/run/zima-nut-gone.lock
   flock -w 10 7 || exit 0 # the one that holds it watches the same silence
   if [ ! -s "$GONE" ]; then
     since=$(now) began=$(up)
     until [ $(($(up) - began)) -ge $MUTE ] && [ "$(up)" -ge $BOOTING ]; do
-      ! answers || exit 0
+      # Noted before the lock goes: begin asks for the lock first, then for CONTACT.
+      ! answers || { now >"$CONTACT"; exit 0; }
       sleep 5
     done
     usb=$(on_usb)
-    echo "$since $usb" >"$GONE.new" && mv -f "$GONE.new" "$GONE"
     case "$usb" in
       0) text="The UPS is not on the USB bus: check its cable and that it is switched on." ;;
       1) text="The UPS is on the USB bus: the trouble is in NUT, see journalctl -u nut-driver@ups." ;;
@@ -77,16 +80,20 @@ watch_gone() {
     esac
     text="The Zima has not seen its UPS since $(date -d "@$since" '+%F %H:%M' 2>/dev/null || echo "$since"). In a power cut it will not shut down cleanly. $text"
     log "$text"
+    echo "$text" >"$UNSENT"
+    # Last: a watcher that takes over from here finds the text too.
+    echo "$since $usb" >"$GONE.new" && mv -f "$GONE.new" "$GONE"
   fi
   while :; do
-    # No internet right now: tried again every minute.
-    if [ -n "$text" ] && [ "$(up)" -ge "$next" ]; then
-      if alert "$text"; then text=""; else next=$(($(up) + 60)); fi
+    # No internet right now: tried again every minute while the UPS is gone.
+    if [ -s "$UNSENT" ] && [ "$(up)" -ge "$next" ]; then
+      read -r text <"$UNSENT"
+      if alert "$text"; then rm -f "$UNSENT"; else next=$(($(up) + 60)); fi
     fi
     if answers; then
       [ -n "$back" ] || back=$(up)
       if [ $(($(up) - back)) -ge $STEADY ]; then
-        rm -f "$GONE"
+        rm -f "$GONE" "$UNSENT" # not sent by now: no news any more
         log "the UPS answers again"
         # The self-check says it is all right, if everything is.
         [ "$WATCH_ALERT" != 1 ] || systemctl start --no-block zima-nut-check.service
@@ -102,7 +109,7 @@ watch_gone() {
 # What the outage takes from the battery. On mains the driver says about 100 %; under load the voltage
 # drops at once, and with it the reading. So the first % is taken 20 s into the outage, not at 0.
 drain() { # charge, start of the outage
-  local start="" secs first last n sum full load end=0 a b
+  local start="" secs first last n sum full load end=0 a b back
   secs=$(($(now) - $2))
   number "$1" && [ "$secs" -ge 20 ] || return 0
   [ ! -s "$RUN" ] || read -r start _ first last n sum full <"$RUN"
@@ -112,25 +119,30 @@ drain() { # charge, start of the outage
 $(tail -n 1 "$RUNS")
 EOF
     if number "${a:-}" && number "${b:-}"; then end=$((a + b)); fi
-    # Soon after another outage, or with nobody watching when it began, it is no measure of the battery.
-    if [ -e "$UNSEEN" ] || [ $(($2 - end)) -lt $RESTED ]; then full=no; fi
+    # The last record ends where the Zima went down or stopped watching; mains came back later: BACK
+    # says when, or, after a shutdown, some time before the boot.
+    back="$(cat "$BACK" 2>/dev/null)"
+    if number "$back" && [ "$back" -gt "$end" ]; then end=$back; fi
+    # Not charged for long enough, or nobody watching when it began: no measure of the battery.
+    if [ -e "$UNSEEN" ] || [ $(($2 - end)) -lt $RESTED ] || [ "$(up)" -lt $((RESTED + secs)) ]; then full=no; fi
   fi
   last=$1
   load="$(upsc "$UPS" ups.load 2>/dev/null)"
   load="${load%%.*}"
-  number "$load" || load=0
-  echo "$2 $secs $first $last $((n + 1)) $((sum + load)) $full" >"$RUN.new" && mv -f "$RUN.new" "$RUN" && sync "$RUN"
+  if number "$load"; then n=$((n + 1)) sum=$((sum + load)); fi
+  echo "$2 $secs $first $last $n $sum $full" >"$RUN.new" && mv -f "$RUN.new" "$RUN" && sync "$RUN"
 }
 # One left by a shutdown is finished by the next caller; mv lets only one of two do it.
 finish() {
-  local start secs first last n sum full
+  local start secs first last n sum full load="?"
   mv "$RUN" "$RUN.$$" 2>/dev/null || return 0
   read -r start secs first last n sum full <"$RUN.$$"
   rm -f "$RUN.$$"
-  number "$start" && number "$secs" && number "$n" && [ "$n" -gt 0 ] && [ "$secs" -ge 60 ] || return 0
-  echo "$start $secs $first $last $((sum / n)) $full" >>"$RUNS"
+  number "$start" && number "$secs" && number "$n" && [ "$secs" -ge 60 ] || return 0
+  [ "$n" -eq 0 ] || load=$((sum / n))
+  echo "$start $secs $first $last $load $full" >>"$RUNS"
   sync "$RUNS"
-  log "outage of $secs s: battery $first% -> $last%, load $((sum / n))%"
+  log "outage of $secs s: battery $first% -> $last%, load $load%"
 }
 
 # Twice as fast once, or one and a half times twice in a row. Compared are only outages that say
@@ -140,7 +152,7 @@ battery() {
   [ -e "$OUTAGE" ] || finish
   [ -s "$RUNS" ] || return 0
   awk '
-    $6 == "yes" && $2 > 0 && $3 - $4 >= 5 && ($2 >= 600 || $4 <= 50) {
+    $6 == "yes" && $5 ~ /^[0-9]+$/ && $2 > 0 && $3 - $4 >= 5 && ($2 >= 600 || $4 <= 50) {
       n++; at[n] = $1; t[n] = $2; load[n] = $5; rate[n] = ($3 - $4) / $2
       for (i = 1; i < n; i++) if (load[n] <= load[i] * 1.1 && t[i] >= t[n] * 0.8) { was = x; x = rate[n] / rate[i]; ref = at[i]; break }
     }
@@ -149,14 +161,15 @@ battery() {
 
 # upsmon saw mains just before this outage: the UPS was not silent, and upsmon is not newly started.
 begin() {
-  local contact since
+  local contact since silent=0
   finish
+  flock -n /run/zima-nut-gone.lock true || silent=1
   contact="$(cat "$CONTACT" 2>/dev/null)"
   number "$contact" || contact=0
   since="$(systemctl show nut-monitor -p ActiveEnterTimestampMonotonic --value 2>/dev/null)"
   number "$since" || since=0
   if [ $(($(now) - contact)) -lt $MUTE ] || [ $(($(up) - since / 1000000)) -lt 60 ] ||
-    ! flock -n /run/zima-nut-gone.lock true; then
+    [ $silent = 1 ]; then
     : >"$UNSEEN"
   else
     rm -f "$UNSEEN"
@@ -191,7 +204,7 @@ watch_charge() {
     case " $st " in
       *" OB "*) ;;
       # ONLINE removes it too, but a restarted upsmon that finds mains back sends no ONLINE.
-      *) rm -f "$OUTAGE"; finish; log "not on battery any more: charge watch stopped"; exit 0 ;;
+      *) rm -f "$OUTAGE"; now >"$BACK"; finish; log "not on battery any more: charge watch stopped"; exit 0 ;;
     esac
     charge="$(upsc "$UPS" battery.charge 2>/dev/null)"
     charge="${charge%%.*}"
@@ -224,7 +237,7 @@ case "${1:-}" in
     setsid "$0" watch </dev/null >/dev/null 2>&1 &
     ;;
   watch)   watch_charge ;;
-  online)  rm -f "$OUTAGE"; log "mains is back" ;;
+  online)  rm -f "$OUTAGE"; now >"$BACK"; log "mains is back" ;;
   lowbatt) log "UPS reports low battery: upsmon shuts down now" ;;
   commbad)
     log "lost contact with the UPS"
@@ -234,6 +247,8 @@ case "${1:-}" in
   commok)  now >"$CONTACT"; log "contact with the UPS restored" ;;
   battery) battery ;;
   new-battery)
+    finish # an outage of the old one cut short by a shutdown
+    now >"$BACK" # a new battery needs its hours on mains too
     if [ -s "$RUNS" ]; then cat "$RUNS" >>"$RUNS.old" || exit 1; fi
     rm -f "$RUNS" "$DIR/battery-told"
     echo "ok: the next long power cut is the new battery's measure"

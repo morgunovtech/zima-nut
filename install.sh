@@ -60,7 +60,7 @@ check() {
   local st; st="$(upsc ups@127.0.0.1 ups.status 2>/dev/null)"
   [ -n "$st" ] && ok "UPS status: $st, charge $(upsc ups@127.0.0.1 battery.charge 2>/dev/null)%" || fail "upsc cannot read the UPS"
   # Left by a watcher that a restart of upsmon ended.
-  if [ -n "$st" ] && [ -e /run/zima-nut-gone ] && flock -n /run/zima-nut-gone.lock true; then rm -f /run/zima-nut-gone; fi
+  if [ -n "$st" ] && [ -e /run/zima-nut-gone ] && flock -n /run/zima-nut-gone.lock true; then rm -f /run/zima-nut-gone /run/zima-nut-unsent; fi
   local aged; aged="$(./upssched-cmd.sh battery)"
   [ -z "$aged" ] || echo "  note  the battery runs down ${aged% *} times as fast as on $(date -d "@${aged#* }" +%F): replace it, then run $DIR/upssched-cmd.sh new-battery"
   ./poweroff.sh --check >/dev/null && ok "UPS delays settable by zimanut" || fail "poweroff.sh --check failed"
@@ -284,7 +284,9 @@ $(do_install 2>&1)"
     logger -t zima-nut "self-check OK"
     # An ageing battery is told once, as a failure: only that makes healthchecks.io write. The next
     # self-check reports success again; the note stays in --check.
-    if [ "${WATCH_ALERT:-1}" = 1 ] && [ ! -e battery-told ] && [ -n "$(./upssched-cmd.sh battery)" ]; then
+    # shellcheck source=settings.example.env
+    . ./settings.env # check and do_install read it in subshells
+    if [ "${WATCH_ALERT:-1}" = 1 ] && [ -n "${HC_PING_URL:-}" ] && [ ! -e battery-told ] && [ -n "$(./upssched-cmd.sh battery)" ]; then
       report /fail "$out" && : >battery-told
     else
       report "" "$out"
@@ -319,7 +321,7 @@ case "${1:-}" in
     for f in $FILES; do cp -p "backup/$(basename "$f")" "$f" || { echo "could not restore $f"; bad=1; }; done
     # A charge watcher of an outage in progress would still ask for a forced shutdown.
     pkill -f "upssched-cmd.sh (watch|gone)" || true
-    rm -f /run/zima-nut-onbatt /run/zima-nut-gone
+    rm -f /run/zima-nut-onbatt /run/zima-nut-gone /run/zima-nut-unsent
     systemctl restart nut-server nut-monitor || { echo "could not restart nut-server and nut-monitor: check them before removing $DIR"; bad=1; }
     [ $bad = 0 ] || exit 1
     echo "original ZimaOS files restored from backup/, self-check timer removed"
