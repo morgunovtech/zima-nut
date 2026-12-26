@@ -44,7 +44,7 @@ check() {
     *upssched*) ok "NOTIFYCMD is upssched" ;;
     *) fail "NOTIFYCMD in /etc/upsmon.conf is not upssched" ;;
   esac
-  for ev in ONBATT ONLINE; do
+  for ev in ONBATT ONLINE COMMBAD COMMOK; do
     case "+$(notifyflag "$ev")+" in
       *+IGNORE+*) fail "NOTIFYFLAG $ev is IGNORE in /etc/upsmon.conf" ;;
       *+EXEC+*) ok "upsmon passes $ev to upssched" ;;
@@ -59,6 +59,10 @@ check() {
   done
   local st; st="$(upsc ups@127.0.0.1 ups.status 2>/dev/null)"
   [ -n "$st" ] && ok "UPS status: $st, charge $(upsc ups@127.0.0.1 battery.charge 2>/dev/null)%" || fail "upsc cannot read the UPS"
+  # Left by a watcher that a restart of upsmon ended.
+  if [ -n "$st" ] && [ -e /run/zima-nut-gone ] && flock -n /run/zima-nut-gone.lock true; then rm -f /run/zima-nut-gone; fi
+  local aged; aged="$(./upssched-cmd.sh battery)"
+  [ -z "$aged" ] || echo "  note  the battery runs down ${aged% *} times as fast as on $(date -d "@${aged#* }" +%F): replace it, then run $DIR/upssched-cmd.sh new-battery"
   ./poweroff.sh --check >/dev/null && ok "UPS delays settable by zimanut" || fail "poweroff.sh --check failed"
   [ -n "${HC_PING_URL:-}" ] && ok "self-check reports to healthchecks.io" ||
     echo "  note  HC_PING_URL is empty: nobody hears about it if this setup breaks"
@@ -77,6 +81,7 @@ report() {
     wget -q -T 15 -O /dev/null --post-data="$2" "$HC_PING_URL$1" 2>/dev/null && return 0
   fi
   logger -t zima-nut "could not reach healthchecks.io"
+  return 1
 }
 
 do_install() {
@@ -145,7 +150,7 @@ do_install() {
          echo "NOTIFYCMD $(command -v upssched || echo /usr/sbin/upssched)"; } >/etc/upsmon.conf.new) &&
          cat /etc/upsmon.conf.new >/etc/upsmon.conf && rm -f /etc/upsmon.conf.new ;;
   esac
-  for ev in ONBATT ONLINE; do
+  for ev in ONBATT ONLINE COMMBAD COMMOK; do
     # Keep the flags already there (SYSLOG, WALL), drop IGNORE, add EXEC. ZimaOS separates the
     # fields with a tab, and a comment may follow: the line is written anew.
     local flags
@@ -277,7 +282,13 @@ $(do_install 2>&1)"
   fi
   if [ $rc -eq 0 ]; then
     logger -t zima-nut "self-check OK"
-    report "" "$out"
+    # An ageing battery is told once, as a failure: only that makes healthchecks.io write. The next
+    # self-check reports success again; the note stays in --check.
+    if [ "${WATCH_ALERT:-1}" = 1 ] && [ ! -e battery-told ] && [ -n "$(./upssched-cmd.sh battery)" ]; then
+      report /fail "$out" && : >battery-told
+    else
+      report "" "$out"
+    fi
   else
     logger -t zima-nut "self-check FAILED even after installing again: run $DIR/install.sh --check"
     report /fail "$out"
@@ -307,8 +318,8 @@ case "${1:-}" in
     bad=0
     for f in $FILES; do cp -p "backup/$(basename "$f")" "$f" || { echo "could not restore $f"; bad=1; }; done
     # A charge watcher of an outage in progress would still ask for a forced shutdown.
-    pkill -f "upssched-cmd.sh watch" || true
-    rm -f /run/zima-nut-onbatt
+    pkill -f "upssched-cmd.sh (watch|gone)" || true
+    rm -f /run/zima-nut-onbatt /run/zima-nut-gone
     systemctl restart nut-server nut-monitor || { echo "could not restart nut-server and nut-monitor: check them before removing $DIR"; bad=1; }
     [ $bad = 0 ] || exit 1
     echo "original ZimaOS files restored from backup/, self-check timer removed"
