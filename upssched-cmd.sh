@@ -108,7 +108,7 @@ watch_gone() {
 
 # What the outage takes from the battery. On mains the driver says about 100 %; under load the voltage
 # drops at once, and with it the reading. So the first % is taken 20 s into the outage, not at 0.
-drain() { # charge, start of the outage
+drain() { # charge, start of the outage, anything when the shutdown is due: no time for the load then
   local start="" secs first last n sum full load end=0 a b back
   secs=$(($(now) - $2))
   number "$1" && [ "$secs" -ge 20 ] || return 0
@@ -127,34 +127,47 @@ EOF
     if [ -e "$UNSEEN" ] || [ $(($2 - end)) -lt $RESTED ] || [ "$(up)" -lt $((RESTED + secs)) ]; then full=no; fi
   fi
   last=$1
-  load="$(upsc "$UPS" ups.load 2>/dev/null)"
+  load=""
+  [ -n "${3:-}" ] || load="$(timeout 5 upsc "$UPS" ups.load 2>/dev/null)"
   load="${load%%.*}"
   if number "$load"; then n=$((n + 1)) sum=$((sum + load)); fi
   echo "$2 $secs $first $last $n $sum $full" >"$RUN.new" && mv -f "$RUN.new" "$RUN" && sync "$RUN"
 }
-# One left by a shutdown is finished by the next caller; mv lets only one of two do it.
-finish() {
-  local start secs first last n sum full load="?"
-  mv "$RUN" "$RUN.$$" 2>/dev/null || return 0
-  read -r start secs first last n sum full <"$RUN.$$"
-  rm -f "$RUN.$$"
-  number "$start" && number "$secs" && number "$n" && [ "$secs" -ge 60 ] || return 0
-  [ "$n" -eq 0 ] || load=$((sum / n))
-  echo "$start $secs $first $last $load $full" >>"$RUNS"
-  sync "$RUNS"
-  log "outage of $secs s: battery $first% -> $last%, load $load%"
-}
+# One left by a shutdown is finished by the next caller. The record goes only once it is written down;
+# a power loss in between leaves both, and the start tells that it is there already.
+finish() (
+  [ -s "$RUN" ] || exit 0
+  exec 6>/run/zima-nut-record.lock
+  flock -w 5 6 || exit 0
+  load="?"
+  read -r start secs first last n sum full <"$RUN" 2>/dev/null || exit 0
+  if number "$start" && number "$secs" && number "$n" && [ "$secs" -ge 60 ] && ! grep -qs "^$start " "$RUNS"; then
+    [ "$n" -eq 0 ] || load=$((sum / n))
+    echo "$start $secs $first $last $load $full" >>"$RUNS" || { log "could not write $RUNS"; exit 0; }
+    sync "$RUNS"
+    log "outage of $secs s: battery $first% -> $last%, load $load%"
+  fi
+  rm -f "$RUN"
+)
+# For the callers that are not the watcher: while it runs, it finishes the outage itself.
+finish_left() (
+  exec 8>/run/zima-nut-watch.lock
+  if flock "$@" 8 && [ ! -e "$OUTAGE" ]; then finish; else exit 1; fi
+)
 
 # Twice as fast once, or one and a half times twice in a row. Compared are only outages that say
 # something: a full battery, 10 min or down to 50 %, a drop of 5 points at least, and an earlier one
-# with the same load (within a tenth) or more that was not much shorter.
+# with the same load (within a tenth) or more that was not much shorter; of several, the slowest. One
+# with nothing to compare it with says nothing, so it does not break "in a row" either.
 battery() {
-  [ -e "$OUTAGE" ] || finish
+  finish_left -n
   [ -s "$RUNS" ] || return 0
   awk '
     $6 == "yes" && $5 ~ /^[0-9]+$/ && $2 > 0 && $3 - $4 >= 5 && ($2 >= 600 || $4 <= 50) {
       n++; at[n] = $1; t[n] = $2; load[n] = $5; rate[n] = ($3 - $4) / $2
-      for (i = 1; i < n; i++) if (load[n] <= load[i] * 1.1 && t[i] >= t[n] * 0.8) { was = x; x = rate[n] / rate[i]; ref = at[i]; break }
+      m = 0
+      for (i = 1; i < n; i++) if (load[n] <= load[i] * 1.1 && t[i] >= t[n] * 0.8 && rate[n] / rate[i] > m) { m = rate[n] / rate[i]; r = at[i] }
+      if (m) { was = x; x = m; ref = r }
     }
     END { if (x >= 2 || (x >= 1.5 && was >= 1.5)) printf "%.1f %d\n", x, ref }' "$RUNS"
 }
@@ -212,13 +225,15 @@ watch_charge() {
     # when this watcher took the lock: mains may come back and go again between two polls.
     started="$(cat "$OUTAGE" 2>/dev/null)"
     case "$started" in ''|*[!0-9]*) started=$own_start ;; esac
-    drain "$charge" "$started"
     minutes=$(( ($(date +%s) - started) / 60 ))
+    due=""
     if [ -n "$charge" ] && [ "$charge" -le "$CHARGE_LOW" ]; then
-      shut_down "battery at ${charge}% (limit ${CHARGE_LOW}%)"
+      due="battery at ${charge}% (limit ${CHARGE_LOW}%)"
     elif [ "$ONBATT_MAX_MIN" -gt 0 ] && [ "$minutes" -ge "$ONBATT_MAX_MIN" ]; then
-      shut_down "on battery for ${minutes} min (limit ${ONBATT_MAX_MIN} min), battery at ${charge:-?}%"
+      due="on battery for ${minutes} min (limit ${ONBATT_MAX_MIN} min), battery at ${charge:-?}%"
     fi
+    drain "$charge" "$started" "$due"
+    [ -z "$due" ] || shut_down "$due"
     sleep 20
   done
 }
@@ -247,7 +262,8 @@ case "${1:-}" in
   commok)  now >"$CONTACT"; log "contact with the UPS restored" ;;
   battery) battery ;;
   new-battery)
-    finish # an outage of the old one cut short by a shutdown
+    # What the old one did, a shutdown's leftover included, goes with it.
+    finish_left -w 60 || { echo "on battery now: run this again when mains is back"; exit 1; }
     now >"$BACK" # a new battery needs its hours on mains too
     if [ -s "$RUNS" ]; then cat "$RUNS" >>"$RUNS.old" || exit 1; fi
     rm -f "$RUNS" "$DIR/battery-told"

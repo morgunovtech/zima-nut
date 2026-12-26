@@ -59,8 +59,11 @@ check() {
   done
   local st; st="$(upsc ups@127.0.0.1 ups.status 2>/dev/null)"
   [ -n "$st" ] && ok "UPS status: $st, charge $(upsc ups@127.0.0.1 battery.charge 2>/dev/null)%" || fail "upsc cannot read the UPS"
-  # Left by a watcher that a restart of upsmon ended.
-  if [ -n "$st" ] && [ -e /run/zima-nut-gone ] && flock -n /run/zima-nut-gone.lock true; then rm -f /run/zima-nut-gone /run/zima-nut-unsent; fi
+  # A restart of upsmon ended the watcher of a lost UPS: another one, in a unit of its own, sends what was
+  # not sent and decides whether the UPS is back.
+  if [ -e /run/zima-nut-gone ] && flock -n /run/zima-nut-gone.lock true; then
+    systemd-run -q --collect "$DIR/upssched-cmd.sh" gone || echo "  note  could not start the watcher of the lost UPS"
+  fi
   local aged; aged="$(./upssched-cmd.sh battery)"
   [ -z "$aged" ] || echo "  note  the battery runs down ${aged% *} times as fast as on $(date -d "@${aged#* }" +%F): replace it, then run $DIR/upssched-cmd.sh new-battery"
   ./poweroff.sh --check >/dev/null && ok "UPS delays settable by zimanut" || fail "poweroff.sh --check failed"
@@ -286,8 +289,9 @@ $(do_install 2>&1)"
     # self-check reports success again; the note stays in --check.
     # shellcheck source=settings.example.env
     . ./settings.env # check and do_install read it in subshells
-    if [ "${WATCH_ALERT:-1}" = 1 ] && [ -n "${HC_PING_URL:-}" ] && [ ! -e battery-told ] && [ -n "$(./upssched-cmd.sh battery)" ]; then
-      report /fail "$out" && : >battery-told
+    if [ "${WATCH_ALERT:-1}" = 1 ] && [ -n "${HC_PING_URL:-}" ] && [ ! -e battery-told ] && aged="$(./upssched-cmd.sh battery)" && [ -n "$aged" ]; then
+      report /fail "The battery runs down ${aged% *} times as fast as on $(date -d "@${aged#* }" +%F): replace it, then run $DIR/upssched-cmd.sh new-battery
+$out" && : >battery-told
     else
       report "" "$out"
     fi
