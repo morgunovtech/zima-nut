@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.0 — 2026-12-26
+
+- The UPS under watch: no answer from it for 2 minutes and healthchecks.io alerts, once, saying whether the UPS is on the USB bus (its cable, or NUT); back for a minute, and the self-check runs and reports. Until now a pulled USB cable showed only in the daily self-check, and in a power cut the Zima would have gone down with the battery. A restart of NUT and the first 5 minutes after a boot are not news; with no internet it is tried every minute for as long as the UPS is gone (back before the internet is: only the log has it).
+- Every outage of a minute or more is kept in `battery-runs`: start, length, charge at both ends, load. A battery that runs down twice as fast as before, or one and a half times as fast twice in a row, is reported once, and `install.sh --check` notes it. `upssched-cmd.sh new-battery` after replacing the battery.
+- `WATCH_ALERT` in `settings.env` (1 by default, added on upgrade): 0 keeps both to the log and to files (`/run/zima-nut-gone`, `upssched-cmd.sh battery`) for a setup where something else does the telling.
+- `install.sh` makes sure upsmon passes `COMMBAD` and `COMMOK` to upssched.
+- When the Zima shuts down has not changed.
+- Checked with a stand-in for NUT; on the hardware (2026-12-26) only what NUT itself does was measured: stale data 8 s after the cable is pulled, 77 % instead of 100 % within seconds of losing mains.
+
 ## 0.3.2 — 2026-12-25
 
 - `poweroff.sh` no longer logs `UPS will cut its outlets` when the driver reported `shutdown.return` as failed. `upscmd -w` exits 0 on `ERR FAILED`, and the script looked only at the exit code. The log now says the UPS did not confirm the command and quotes the answer; a command that upsd did not take at all is logged with its reason too. What the Zima does is unchanged: the command is sent once and the Zima powers off either way.

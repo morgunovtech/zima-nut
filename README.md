@@ -21,6 +21,8 @@ zima-nut does not bring its own NUT. ZimaOS already runs NUT for a USB UPS; zima
 - **Mains came back just before that.** If mains is already back when the shutdown starts, the Zima reboots instead and sends the UPS nothing.
 - **Mains is back.** The UPS powers its outlets again and everything on them boots. It never powers them from the battery, so the Zima does not boot into a half-empty battery.
 - **Self-check.** A systemd timer runs 5 minutes after boot and once a day. It checks the setup, repairs it if a ZimaOS update has rewritten it, and reports to [healthchecks.io](https://healthchecks.io).
+- **The UPS itself.** If the UPS does not answer for 2 minutes (its USB cable, its driver), healthchecks.io alerts once, and tells you when it is back. A restart of NUT or the first 5 minutes after a boot are not news.
+- **The battery.** Every outage of a minute or more is written down: how long, the charge at both ends, the load. When the battery runs down twice as fast as in an earlier outage, or one and a half times as fast twice in a row, healthchecks.io alerts once, and `install.sh --check` says so until a healthy outage or `upssched-cmd.sh new-battery`. Only comparable outages count: 12 hours on mains before (and since the last boot), 10 minutes long or down to 50 %, a load no higher than before (within a tenth). So the first long outage is only the measure.
 
 **Tested on the hardware on 2026-12-06:**
 
@@ -32,6 +34,8 @@ zima-nut does not bring its own NUT. ZimaOS already runs NUT for a USB UPS; zima
 
 **A real outage on 2026-12-25:** 20 minutes on battery (58 % left), a clean shutdown by the time limit, and the Zima was up again 5 minutes after the shutdown began. The driver reported `shutdown.return` as failed (`ERR FAILED`) that time, so the log of 0.3.2 and later calls such a command "not confirmed" instead of promising the cut.
 
+**The UPS watch, 2026-12-26.** With the USB cable pulled, `upsd` called the data stale after 8 s; with the cable back, the driver reconnected by itself in 4 s. On a full battery the charge read 100 % on mains and 77 % within seconds of the plug being pulled: it is a guess from the voltage. That is why the first charge of an outage is taken 20 s into it.
+
 **Put the router on the UPS too.** Without it the home has no internet from the first second of an outage, and no alert can leave the Zima until mains and the internet are back.
 
 **Known limit of this UPS.** If mains returns in the `UPS_OFFDELAY` seconds between the command and the cut, the DS-UPS2000 (firmware V3.65) still cuts its outlets and then keeps them off, even after another outage, until someone presses its power button. Tested twice, with `ups.delay.start` 180 and 0. That is why `UPS_OFFDELAY` is short: the Zima's shutdown takes about 15 s, so 60 s is a safe margin and a short window. If it ever happens, healthchecks.io alerts when the daily report does not come.
@@ -39,7 +43,9 @@ zima-nut does not bring its own NUT. ZimaOS already runs NUT for a USB UPS; zima
 **Not tested yet:**
 
 - a real discharge down to 30 %;
-- the reboot when mains is back by the time the shutdown starts.
+- the reboot when mains is back by the time the shutdown starts;
+- the alerts of the UPS watch on the hardware: the script was run against a stand-in for NUT;
+- the warning about an ageing battery on a battery that has really aged.
 
 ## Why ZimaOS alone is not enough
 
@@ -59,7 +65,7 @@ zima-nut does not bring its own NUT. ZimaOS already runs NUT for a USB UPS; zima
 | ZimaOS file | Change |
 |---|---|
 | `/etc/upsd.users` | Adds user `zimanut`, allowed to set the UPS delays and send `shutdown.return`. Its password is random, kept in `upsd.pw`, never in git. |
-| `/etc/upsmon.conf` | Points `SHUTDOWNCMD` to `poweroff.sh`: set the delays, send `shutdown.return`, then `poweroff`. Makes sure `NOTIFYCMD` is upssched and `NOTIFYFLAG ONBATT`/`ONLINE` include `EXEC`, so the charge watcher starts. |
+| `/etc/upsmon.conf` | Points `SHUTDOWNCMD` to `poweroff.sh`: set the delays, send `shutdown.return`, then `poweroff`. Makes sure `NOTIFYCMD` is upssched and `NOTIFYFLAG ONBATT`/`ONLINE`/`COMMBAD`/`COMMOK` include `EXEC`, so the charge watcher and the UPS watch start. |
 | `/etc/upssched.conf` | Points `CMDSCRIPT` to `upssched-cmd.sh`, which watches the charge on battery. ZimaOS's 5-minute timer is gone. |
 | `/etc/ups.conf` | Nothing. The config that works is kept in `ups.conf.good`; if the UPS stops answering after this file changed, the self-check puts the working one back and keeps the replaced one in `ups.conf.replaced`. |
 | `/etc/systemd/system/zima-nut-check.{service,timer}` | Adds the self-check: `install.sh --heal` 5 min after boot and daily. |
@@ -181,6 +187,7 @@ sudo -i
 | `UPS_ONDELAY` | 180 | Seconds from the cut to the outlets going on, once mains is back; whole minutes. |
 | `DRY_RUN` | 1 | 1: at the threshold, only log. 0: shut down. |
 | `HC_PING_URL` | empty | healthchecks.io ping URL for the self-check. Empty means no outside alert. |
+| `WATCH_ALERT` | 1 | 1: alert to `HC_PING_URL` when the UPS stops answering and when the battery has aged. 0: only log it and keep it in `/run/zima-nut-gone`, for when something else tells you. |
 
 ## Security
 
@@ -190,7 +197,7 @@ upsd in ZimaOS listens on all addresses, port 3493, and zima-nut does not change
 
 | What | Where | How to remove |
 |---|---|---|
-| Scripts, `settings.env`, `upsd.pw`, `ups.conf.good`, `backup/`, `VERSION` (and `ups.conf.replaced` if the self-check ever replaced `/etc/ups.conf`) | The Zima, `/DATA/AppData/zima-nut` | First `install.sh --uninstall`, then `rm -rf /DATA/AppData/zima-nut`. |
+| Scripts, `settings.env`, `upsd.pw`, `ups.conf.good`, `backup/`, `battery-runs`, `VERSION` (and `ups.conf.replaced` if the self-check ever replaced `/etc/ups.conf`) | The Zima, `/DATA/AppData/zima-nut` | First `install.sh --uninstall`, then `rm -rf /DATA/AppData/zima-nut`. |
 | The module `zima-nut` (scripts in `/usr/share/zima-nut`, `zima-nut.service`), if installed with zpkg | The Zima, merged into `/usr` | After `install.sh --uninstall`: `zpkg remove zima-nut`. |
 | `zima-nut.raw` | The assets of each GitHub release, built by `.github/workflows/module.yml` | Delete the release asset. |
 | User `zimanut`, `SHUTDOWNCMD`, `CMDSCRIPT`, the self-check timer | The Zima, `/etc` | `install.sh --uninstall` |

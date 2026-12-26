@@ -39,6 +39,8 @@ The install, the tests and the upkeep are `README.md` (English, the public one) 
   - `/etc` is an overlay (upper layer `/mnt/overlay/upper_etc`); the UPS config lives only in that layer.
   - The `nutshutdown` hook in `/usr/lib/systemd/system-shutdown` runs after the overlay is unmounted. It sees the lower `/etc` (usbhid-ups, no killpower flag) and never sends killpower.
   - Hence `poweroff.sh` sends `shutdown.return` itself, before `poweroff`.
+- **The charge reads 77 % seconds after mains is lost on a full battery**, 100 % on mains (2026-12-26). The outage of 2026-12-25 took 77 → 58 % in 20 min at 11 % load. Compare charges under load only.
+- **USB pulled and put back** (2026-12-26): `COMMBAD` after about 9 s; the driver reconnects by itself in 4 s, `COMMOK` 5 s later.
 - **No container.** A container cannot claim the USB device while the host's driver holds it. The Docker design of 0.1.0 is gone; do not bring it back.
 - **The web UI.** Its UPS switch shows Off and its dialog says "No available options" for this unit. Leave it alone: confirming that dialog may rewrite the working config.
 - **Noise.** `enphase-monitor@ups` fails in a loop in the journal. It is harmless and not ours.
