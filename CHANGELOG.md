@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.0 — 2026-12-28
+
+- A UPS that hangs on USB is brought back by the Zima itself. When it does not answer for 20 s but is still on the USB bus, `upssched-cmd.sh` stops the driver, resets that one USB device and starts the driver again; a second try comes before the alert at 2 minutes, further ones every 15 minutes. Not while on battery, and not when two devices of the UPS's vendor are on the bus. What it did is in the log (`journalctl -t zima-nut`).
+- Why: on 2026-12-28 the UPS went silent twice, 8 s after a disk in the same USB enclosure was plugged into the port next to it. The first time a restart of the driver alone failed (`Device not supported`) and the cable had to be replugged; the second time these steps, done by hand, brought it back.
+- The alert for a UPS that is on the bus but silent now says to replug its USB cable.
+
 ## 0.4.0 — 2026-12-26
 
 - The UPS under watch: no answer from it for 2 minutes and healthchecks.io alerts, once, saying whether the UPS is on the USB bus (its cable, or NUT); back for a minute, and the self-check runs and reports. Until now a pulled USB cable showed only in the daily self-check, and in a power cut the Zima would have gone down with the battery. A restart of NUT and the first 5 minutes after a boot are not news; with no internet it is tried every minute for as long as the UPS is gone (back before the internet is: only the log has it).
