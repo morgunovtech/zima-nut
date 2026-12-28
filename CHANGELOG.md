@@ -2,7 +2,8 @@
 
 ## 0.5.0 — 2026-12-28
 
-- A UPS that hangs on USB is brought back by the Zima itself. When it does not answer for 20 s but is still on the USB bus, `upssched-cmd.sh` stops the driver, resets that one USB device and starts the driver again; a second try comes before the alert at 2 minutes, further ones every 15 minutes. Not while on battery, and not when two devices of the UPS's vendor are on the bus. What it did is in the log (`journalctl -t zima-nut`).
+- A UPS that hangs on USB is brought back by the Zima itself. When it does not answer for 20 s but is still on the USB bus, `upssched-cmd.sh` stops the driver, resets that one USB device and starts the driver again; a second try comes before the alert at 2 minutes, further ones every 15 minutes. The UPS counts as back only after a minute of answers, so one that keeps hanging still raises the alert. No reset while on battery, or unless `ups.conf` names the UPS's `vendorid` and `productid` and exactly one such device is on the bus. What it did, or why not, is in the log (`journalctl -t zima-nut`).
+- After a boot the 2 minutes of silence count from the end of the 5 minutes NUT may take, so the alert can come up to 7 minutes after the boot instead of 5.
 - Why: on 2026-12-28 the UPS went silent twice, 8 s after a disk in the same USB enclosure was plugged into the port next to it. The first time a restart of the driver alone failed (`Device not supported`) and the cable had to be replugged; the second time these steps, done by hand, brought it back.
 - The alert for a UPS that is on the bus but silent now says to replug its USB cable.
 

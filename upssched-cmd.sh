@@ -43,13 +43,20 @@ answers() {
   case " $st " in *" WAIT "*) return 1 ;; esac # the driver has not read the UPS yet
 }
 
+usb_id() { # vendorid or productid, as ups.conf names it
+  sed -n "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*\"\{0,1\}\([0-9A-Fa-f]\{4\}\).*/\1/p" "$UPS_CONF" 2>/dev/null | head -n 1 | tr 'A-F' 'a-f'
+}
+
 # The UPS's folders on the USB bus, one a line. Fails when ups.conf does not name its vendor.
 usb_dirs() {
-  local v d
-  v="$(sed -n 's/^[[:space:]]*vendorid[[:space:]]*=[[:space:]]*"\{0,1\}\([0-9A-Fa-f]\{4\}\).*/\1/p' "$UPS_CONF" 2>/dev/null | head -n 1 | tr 'A-F' 'a-f')"
+  local v p d
+  v="$(usb_id vendorid)" p="$(usb_id productid)"
   [ -n "$v" ] || return 1
   for d in "$USB"/*/idVendor; do
-    [ "$(cat "$d" 2>/dev/null)" != "$v" ] || echo "${d%/idVendor}"
+    d="${d%/idVendor}"
+    [ "$(cat "$d/idVendor" 2>/dev/null)" = "$v" ] || continue
+    [ -z "$p" ] || [ "$(cat "$d/idProduct" 2>/dev/null)" = "$p" ] || continue
+    echo "$d"
   done
 }
 
@@ -62,15 +69,20 @@ on_usb() {
 
 # A UPS can hang on USB: still on the bus, no data, and a restart of the driver alone does not help
 # (2026-12-28, both times as a disk was plugged into the next port). What does: stop the driver, reset
-# that one USB device, start the driver. No other device is touched.
+# that one USB device, start the driver. Succeeds only if the reset was done; if not, the log says why.
 revive() {
-  local dir node unit="nut-driver@${UPS%@*}"
-  [ ! -e "$OUTAGE" ] || return 0 # on battery the driver is left to poweroff.sh
-  command -v python3 >/dev/null || return 0
-  dir="$(usb_dirs)" || return 0
-  case "$dir" in ''|*$'\n'*) return 0 ;; esac # gone, or two devices of that vendor: which one is unknown
-  node="$(printf '/dev/bus/usb/%03d/%03d' "$(cat "$dir/busnum")" "$(cat "$dir/devnum")")" 2>/dev/null
-  [ -c "$node" ] || return 0
+  local dir node unit="nut-driver@${UPS%@*}" no="no USB reset of the silent UPS:"
+  if [ -e "$OUTAGE" ]; then log "$no on battery the driver is left alone"; return 1; fi
+  if ! command -v python3 >/dev/null; then log "$no there is no python3"; return 1; fi
+  if [ -z "$(usb_id productid)" ] || ! dir="$(usb_dirs)"; then
+    log "$no ups.conf does not name its vendorid and productid"; return 1
+  fi
+  case "$dir" in
+    '') log "$no it is not on the USB bus"; return 1 ;;
+    *$'\n'*) log "$no two such devices are on the USB bus"; return 1 ;;
+  esac
+  node="$(printf '/dev/bus/usb/%03d/%03d' "$(cat "$dir/busnum")" "$(cat "$dir/devnum")" 2>/dev/null)"
+  if [ ! -c "$node" ]; then log "$no $node is not there"; return 1; fi
   log "the UPS is on USB but does not answer: resetting its USB device and restarting the driver"
   (
     trap 'systemctl start --no-block "$unit"' EXIT # whatever happens here, the driver is started again
@@ -78,7 +90,7 @@ revive() {
     timeout 40 systemctl stop "$unit"
     # 0x5514 is USBDEVFS_RESET
     timeout 15 python3 -I -c 'import fcntl, os, sys; fcntl.ioctl(os.open(sys.argv[1], os.O_WRONLY), 0x5514, 0)' "$node" 2>/dev/null ||
-      log "the USB reset of $node failed"
+      { log "the USB reset of $node failed"; exit 1; }
   )
 }
 
@@ -93,24 +105,36 @@ alert() {
 
 # Started by COMMBAD. NUT restarts within seconds and comes up slowly after a boot: neither is news.
 watch_gone() {
-  local since usb began back="" text next=0 try=$REVIVE again
+  local since usb began back="" text next=0 again wake quiet tried=0 reset=""
   exec 7>/run/zima-nut-gone.lock
   flock -w 10 7 || exit 0 # the one that holds it watches the same silence
   if [ ! -s "$GONE" ]; then
     since=$(now) began=$(up)
-    until [ $(($(up) - began)) -ge $MUTE ] && [ "$(up)" -ge $BOOTING ]; do
-      # Noted before the lock goes: begin asks for the lock first, then for CONTACT.
-      ! answers || { now >"$CONTACT"; exit 0; }
-      if [ $(($(up) - began)) -ge "$try" ] && [ "$(up)" -ge $BOOTING ]; then
-        if [ "$try" = "$REVIVE" ]; then try=$REVIVE_2; else try=$((MUTE * 1000)); fi
-        revive
+    # Neither the tries nor the 2 minutes begin before NUT has had its time after a boot.
+    wake=$began
+    [ "$wake" -ge $BOOTING ] || wake=$BOOTING
+    while :; do
+      if answers; then
+        [ -n "$back" ] || back=$(up)
+        # Noted before the lock goes: begin asks for the lock first, then for CONTACT.
+        # After a reset one answer is not enough: a UPS that hangs again at once would be reset
+        # for ever, and nobody told.
+        if [ $tried = 0 ] || [ $(($(up) - back)) -ge $STEADY ]; then now >"$CONTACT"; exit 0; fi
+      else
+        back="" quiet=$(($(up) - wake))
+        [ $quiet -lt $MUTE ] || break
+        if { [ $tried = 0 ] && [ $quiet -ge $REVIVE ]; } || { [ $tried = 1 ] && [ $quiet -ge $REVIVE_2 ]; }; then
+          tried=$((tried + 1))
+          ! revive || reset=1
+        fi
       fi
       sleep 5
     done
+    back=""
     usb=$(on_usb)
     case "$usb" in
       0) text="The UPS is not on the USB bus: check its cable and that it is switched on." ;;
-      1) text="The UPS is on the USB bus: a reset did not help, so unplug its USB cable, wait 10 s and plug it back in. If that does not help either, see journalctl -u nut-driver@ups." ;;
+      1) text="The UPS is on the USB bus but silent${reset:+, and a reset of its USB device did not help}: unplug its USB cable, wait 10 s and plug it back in. If that does not help, see journalctl -u nut-driver@ups." ;;
       *) text="Check its USB cable, then journalctl -u nut-driver@ups." ;;
     esac
     text="The Zima has not seen its UPS since $(date -d "@$since" '+%F %H:%M' 2>/dev/null || echo "$since"). In a power cut it will not shut down cleanly. $text"
