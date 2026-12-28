@@ -4,6 +4,8 @@
 # or after ONBATT_MAX_MIN minutes on battery, whichever comes first.
 # upsmon itself still shuts down on the UPS's low-battery flag (LB), whichever comes first.
 # It also watches the UPS itself:
+#   - no answer from it for REVIVE s while it is still on the USB bus: its USB device alone is reset and
+#     the driver started again (revive), twice before the alert, then every REVIVE_AGAIN s;
 #   - no answer from it for 2 min: /run/zima-nut-gone ("since usb": epoch seconds; usb is 1 when the
 #     UPS is on the USB bus, 0 when it is not, ? when unknown) and an alert to healthchecks.io, once,
 #     and again when it is back for a minute (WATCH_ALERT=0: the file and the log only);
@@ -23,10 +25,13 @@ OUTAGE=/run/zima-nut-onbatt # when the current outage began, in seconds since th
 GONE=/run/zima-nut-gone       # the UPS does not answer, and that has been said
 CONTACT=/run/zima-nut-contact # when it last came back
 UNSEEN=/run/zima-nut-unseen   # nobody saw the current outage begin
+RESETS=/run/zima-nut-resets   # when the UPS was reset, one a line
 UNSENT=/run/zima-nut-unsent   # the alert that has not gone out yet
 BACK=/run/zima-nut-mains      # when mains last came back; after a boot, not before the boot
 RUN=$DIR/battery-run RUNS=$DIR/battery-runs # the outage going on, and the finished ones
 MUTE=120 STEADY=60 BOOTING=300 # s: silence worth telling, an answer worth trusting, a boot NUT may take
+REVIVE=20 REVIVE_2=70 REVIVE_AGAIN=900 # s of silence before each try to bring a hung UPS back
+SETTLE=40 RESETS_MAX=3 # s a driver may take to come up; resets an hour before the alert is due
 RESTED=43200                   # s on mains after which the battery counts as full
 UPS_CONF=/etc/ups.conf USB=/sys/bus/usb/devices UPTIME=/proc/uptime
 log() { logger -t zima-nut "$*"; }
@@ -40,15 +45,66 @@ answers() {
   case " $st " in *" WAIT "*) return 1 ;; esac # the driver has not read the UPS yet
 }
 
+usb_id() { # vendorid or productid from the section of this UPS in ups.conf
+  sed -n "/^[[:space:]]*\[${UPS%@*}\]/,/^[[:space:]]*\[/s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*\"\{0,1\}\([0-9A-Fa-f]\{4\}\).*/\1/p" "$UPS_CONF" 2>/dev/null | head -n 1 | tr 'A-F' 'a-f'
+}
+
+# The UPS's folders on the USB bus, one a line. Fails when ups.conf does not name its vendor.
+usb_dirs() {
+  local v p d
+  v="$(usb_id vendorid)" p="$(usb_id productid)"
+  [ -n "$v" ] || return 1
+  for d in "$USB"/*/idVendor; do
+    d="${d%/idVendor}"
+    [ "$(cat "$d/idVendor" 2>/dev/null)" = "$v" ] || continue
+    [ -z "$p" ] || [ "$(cat "$d/idProduct" 2>/dev/null)" = "$p" ] || continue
+    echo "$d"
+  done
+}
+
 # Is the UPS on the USB bus? Known only if ups.conf names its vendor.
 on_usb() {
-  local v d
-  v="$(sed -n 's/^[[:space:]]*vendorid[[:space:]]*=[[:space:]]*"\{0,1\}\([0-9A-Fa-f]\{4\}\).*/\1/p' "$UPS_CONF" 2>/dev/null | head -n 1 | tr 'A-F' 'a-f')"
-  [ -n "$v" ] || { echo '?'; return; }
-  for d in "$USB"/*/idVendor; do
-    [ "$(cat "$d" 2>/dev/null)" != "$v" ] || { echo 1; return; }
-  done
-  echo 0
+  local dirs
+  dirs="$(usb_dirs)" || { echo '?'; return; }
+  if [ -n "$dirs" ]; then echo 1; else echo 0; fi
+}
+
+# A UPS can hang on USB: still on the bus, no data, and a restart of the driver alone does not help
+# (2026-12-28, both times as a disk was plugged into the next port). What does: stop the driver, reset
+# that one USB device, start the driver. Succeeds only if the reset was done; if not, the log says why.
+revive() {
+  local dir node unit="nut-driver@${UPS%@*}" no="no USB reset of the silent UPS:"
+  if [ -e "$OUTAGE" ]; then log "$no on battery the driver is left alone"; return 1; fi
+  if ! command -v python3 >/dev/null; then log "$no there is no python3"; return 1; fi
+  if [ -z "$(usb_id productid)" ] || ! dir="$(usb_dirs)"; then
+    log "$no ups.conf does not name its vendorid and productid"; return 1
+  fi
+  case "$dir" in
+    '') log "$no it is not on the USB bus"; return 1 ;;
+    *$'\n'*) log "$no two such devices are on the USB bus"; return 1 ;;
+  esac
+  node="$(printf '/dev/bus/usb/%03d/%03d' "$(cat "$dir/busnum")" "$(cat "$dir/devnum")" 2>/dev/null)"
+  if [ ! -c "$node" ]; then log "$no $node is not there"; return 1; fi
+  log "the UPS is on USB but does not answer: resetting its USB device and restarting the driver"
+  (
+    trap 'systemctl start --no-block "$unit"' EXIT # whatever happens here, the driver is started again
+    trap 'exit 1' HUP INT TERM
+    # A driver stuck on USB may not stop in time. The reset goes on: it is what frees such a driver.
+    timeout 40 systemctl stop "$unit" || log "$unit did not stop in time"
+    if [ -e "$OUTAGE" ]; then log "$no on battery the driver is left alone"; exit 1; fi
+    # 0x5514 is USBDEVFS_RESET
+    timeout 15 python3 -I -c 'import fcntl, os, sys; fcntl.ioctl(os.open(sys.argv[1], os.O_WRONLY), 0x5514, 0)' "$node" 2>/dev/null ||
+      { log "the USB reset of $node failed"; exit 1; }
+    now >>"$RESETS"
+  )
+}
+
+# Resets in the last hour: a UPS that hangs again and again is news, though each reset helps.
+resets() {
+  local t n=0 hour
+  hour=$(($(now) - 3600))
+  while read -r t; do ! number "$t" || [ "$t" -lt $hour ] || n=$((n + 1)); done 2>/dev/null <"$RESETS"
+  echo $n
 }
 
 alert() {
@@ -62,20 +118,38 @@ alert() {
 
 # Started by COMMBAD. NUT restarts within seconds and comes up slowly after a boot: neither is news.
 watch_gone() {
-  local since usb began back="" text next=0
+  local since usb began back="" text next=0 again wake quiet tried=0 reset="" ready=0
   exec 7>/run/zima-nut-gone.lock
   flock -w 10 7 || exit 0 # the one that holds it watches the same silence
   if [ ! -s "$GONE" ]; then
     since=$(now) began=$(up)
-    until [ $(($(up) - began)) -ge $MUTE ] && [ "$(up)" -ge $BOOTING ]; do
-      # Noted before the lock goes: begin asks for the lock first, then for CONTACT.
-      ! answers || { now >"$CONTACT"; exit 0; }
+    # Neither the tries nor the 2 minutes begin before NUT has had its time after a boot.
+    wake=$began
+    [ "$wake" -ge $BOOTING ] || wake=$BOOTING
+    while :; do
+      if answers; then
+        [ -n "$back" ] || back=$(up)
+        # Noted before the lock goes: begin asks for the lock first, then for CONTACT.
+        # After a reset one answer is not enough: a UPS that hangs again at once would be reset
+        # for ever, and nobody told.
+        if [ $tried = 0 ] || [ $(($(up) - back)) -ge $STEADY ]; then now >"$CONTACT"; exit 0; fi
+      else
+        back="" quiet=$(($(up) - wake))
+        # After a reset the driver gets SETTLE s before the next try or the alert.
+        [ $quiet -lt $MUTE ] || [ "$(up)" -lt $ready ] || break
+        if [ "$(up)" -ge $ready ] && [ "$(resets)" -lt $RESETS_MAX ] &&
+          { { [ $tried = 0 ] && [ $quiet -ge $REVIVE ]; } || { [ $tried = 1 ] && [ $quiet -ge $REVIVE_2 ]; }; }; then
+          tried=$((tried + 1))
+          if revive; then reset=1 ready=$(($(up) + SETTLE)); fi
+        fi
+      fi
       sleep 5
     done
+    back=""
     usb=$(on_usb)
     case "$usb" in
       0) text="The UPS is not on the USB bus: check its cable and that it is switched on." ;;
-      1) text="The UPS is on the USB bus: the trouble is in NUT, see journalctl -u nut-driver@ups." ;;
+      1) text="The UPS is on the USB bus but silent${reset:+, and a reset of its USB device did not help}: unplug its USB cable, wait 10 s and plug it back in. If that does not help, see journalctl -u nut-driver@ups." ;;
       *) text="Check its USB cable, then journalctl -u nut-driver@ups." ;;
     esac
     text="The Zima has not seen its UPS since $(date -d "@$since" '+%F %H:%M' 2>/dev/null || echo "$since"). In a power cut it will not shut down cleanly. $text"
@@ -84,6 +158,7 @@ watch_gone() {
     # Last: a watcher that takes over from here finds the text too.
     echo "$since $usb" >"$GONE.new" && mv -f "$GONE.new" "$GONE"
   fi
+  again=$(($(up) + REVIVE_AGAIN))
   while :; do
     # No internet right now: tried again every minute while the UPS is gone.
     if [ -s "$UNSENT" ] && [ "$(up)" -ge "$next" ]; then
@@ -101,6 +176,10 @@ watch_gone() {
       fi
     else
       back=""
+      if [ "$(up)" -ge "$again" ]; then
+        revive
+        again=$(($(up) + REVIVE_AGAIN))
+      fi
     fi
     sleep 5
   done

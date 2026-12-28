@@ -41,6 +41,7 @@ The install, the tests and the upkeep are `README.md` (English, the public one) 
   - Hence `poweroff.sh` sends `shutdown.return` itself, before `poweroff`.
 - **The charge reads 77 % seconds after mains is lost on a full battery**, 100 % on mains (2026-12-26). The outage of 2026-12-25 took 77 → 58 % in 20 min at 11 % load. Compare charges under load only.
 - **USB pulled and put back** (2026-12-26): `COMMBAD` after about 9 s; the driver reconnects by itself in 4 s, `COMMOK` 5 s later.
+- **A disk plugged into the next USB port can hang the UPS** (2026-12-28, twice, the same enclosure declaring 896 mA; a dip of USB power is the likely cause, not proven): it stays on the bus, the data goes stale 8 s later, a driver restart alone fails with `Device not supported`, and de-authorizing the device in sysfs ends in `error -71`. Stopping the driver, `USBDEVFS_RESET` on the device and starting the driver works: `revive` in `upssched-cmd.sh`.
 - **No container.** A container cannot claim the USB device while the host's driver holds it. The Docker design of 0.1.0 is gone; do not bring it back.
 - **The web UI.** Its UPS switch shows Off and its dialog says "No available options" for this unit. Leave it alone: confirming that dialog may rewrite the working config.
 - **Noise.** `enphase-monitor@ups` fails in a loop in the journal. It is harmless and not ours.
