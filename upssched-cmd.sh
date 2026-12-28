@@ -25,11 +25,13 @@ OUTAGE=/run/zima-nut-onbatt # when the current outage began, in seconds since th
 GONE=/run/zima-nut-gone       # the UPS does not answer, and that has been said
 CONTACT=/run/zima-nut-contact # when it last came back
 UNSEEN=/run/zima-nut-unseen   # nobody saw the current outage begin
+RESETS=/run/zima-nut-resets   # when the UPS was reset, one a line
 UNSENT=/run/zima-nut-unsent   # the alert that has not gone out yet
 BACK=/run/zima-nut-mains      # when mains last came back; after a boot, not before the boot
 RUN=$DIR/battery-run RUNS=$DIR/battery-runs # the outage going on, and the finished ones
 MUTE=120 STEADY=60 BOOTING=300 # s: silence worth telling, an answer worth trusting, a boot NUT may take
 REVIVE=20 REVIVE_2=70 REVIVE_AGAIN=900 # s of silence before each try to bring a hung UPS back
+SETTLE=40 RESETS_MAX=3 # s a driver may take to come up; resets an hour before the alert is due
 RESTED=43200                   # s on mains after which the battery counts as full
 UPS_CONF=/etc/ups.conf USB=/sys/bus/usb/devices UPTIME=/proc/uptime
 log() { logger -t zima-nut "$*"; }
@@ -43,8 +45,8 @@ answers() {
   case " $st " in *" WAIT "*) return 1 ;; esac # the driver has not read the UPS yet
 }
 
-usb_id() { # vendorid or productid, as ups.conf names it
-  sed -n "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*\"\{0,1\}\([0-9A-Fa-f]\{4\}\).*/\1/p" "$UPS_CONF" 2>/dev/null | head -n 1 | tr 'A-F' 'a-f'
+usb_id() { # vendorid or productid from the section of this UPS in ups.conf
+  sed -n "/^[[:space:]]*\[${UPS%@*}\]/,/^[[:space:]]*\[/s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*\"\{0,1\}\([0-9A-Fa-f]\{4\}\).*/\1/p" "$UPS_CONF" 2>/dev/null | head -n 1 | tr 'A-F' 'a-f'
 }
 
 # The UPS's folders on the USB bus, one a line. Fails when ups.conf does not name its vendor.
@@ -87,11 +89,22 @@ revive() {
   (
     trap 'systemctl start --no-block "$unit"' EXIT # whatever happens here, the driver is started again
     trap 'exit 1' HUP INT TERM
-    timeout 40 systemctl stop "$unit"
+    # A driver stuck on USB may not stop in time. The reset goes on: it is what frees such a driver.
+    timeout 40 systemctl stop "$unit" || log "$unit did not stop in time"
+    if [ -e "$OUTAGE" ]; then log "$no on battery the driver is left alone"; exit 1; fi
     # 0x5514 is USBDEVFS_RESET
     timeout 15 python3 -I -c 'import fcntl, os, sys; fcntl.ioctl(os.open(sys.argv[1], os.O_WRONLY), 0x5514, 0)' "$node" 2>/dev/null ||
       { log "the USB reset of $node failed"; exit 1; }
+    now >>"$RESETS"
   )
+}
+
+# Resets in the last hour: a UPS that hangs again and again is news, though each reset helps.
+resets() {
+  local t n=0 hour
+  hour=$(($(now) - 3600))
+  while read -r t; do ! number "$t" || [ "$t" -lt $hour ] || n=$((n + 1)); done 2>/dev/null <"$RESETS"
+  echo $n
 }
 
 alert() {
@@ -105,7 +118,7 @@ alert() {
 
 # Started by COMMBAD. NUT restarts within seconds and comes up slowly after a boot: neither is news.
 watch_gone() {
-  local since usb began back="" text next=0 again wake quiet tried=0 reset=""
+  local since usb began back="" text next=0 again wake quiet tried=0 reset="" ready=0
   exec 7>/run/zima-nut-gone.lock
   flock -w 10 7 || exit 0 # the one that holds it watches the same silence
   if [ ! -s "$GONE" ]; then
@@ -122,10 +135,12 @@ watch_gone() {
         if [ $tried = 0 ] || [ $(($(up) - back)) -ge $STEADY ]; then now >"$CONTACT"; exit 0; fi
       else
         back="" quiet=$(($(up) - wake))
-        [ $quiet -lt $MUTE ] || break
-        if { [ $tried = 0 ] && [ $quiet -ge $REVIVE ]; } || { [ $tried = 1 ] && [ $quiet -ge $REVIVE_2 ]; }; then
+        # After a reset the driver gets SETTLE s before the next try or the alert.
+        [ $quiet -lt $MUTE ] || [ "$(up)" -lt $ready ] || break
+        if [ "$(up)" -ge $ready ] && [ "$(resets)" -lt $RESETS_MAX ] &&
+          { { [ $tried = 0 ] && [ $quiet -ge $REVIVE ]; } || { [ $tried = 1 ] && [ $quiet -ge $REVIVE_2 ]; }; }; then
           tried=$((tried + 1))
-          ! revive || reset=1
+          if revive; then reset=1 ready=$(($(up) + SETTLE)); fi
         fi
       fi
       sleep 5
