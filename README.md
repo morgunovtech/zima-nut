@@ -6,6 +6,8 @@ Shuts a **ZimaBoard** down cleanly during a long power cut and starts it again w
 
 zima-nut does not bring its own NUT. ZimaOS already runs NUT for a USB UPS; zima-nut adds three scripts to it in `/DATA/AppData/zima-nut`. It installs as a ZimaOS module with `zpkg`, or by hand.
 
+To see the UPS on the ZimaOS home screen, with its charge, load and time on battery, there is my separate add-on [TidyHome](https://github.com/morgunovtech/tidyhome). Neither needs the other.
+
 **Before you install**
 
 - **Everything on the UPS loses power**, not only the Zima: at the end of a long outage the UPS cuts all its outlets.
